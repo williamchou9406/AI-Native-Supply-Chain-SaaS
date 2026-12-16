@@ -1,9 +1,11 @@
 import { config } from '../../config'
 import { db } from '../../db'
+import { resolveScope } from '../auth/scopeService'
 
 export interface AiContext {
   question: string
   tenantId: string
+  userId: string
   scope: string
   role: string
 }
@@ -38,17 +40,34 @@ export async function askAi(ctx: AiContext): Promise<AiAnswer> {
 
 async function askMock(ctx: AiContext, base: Omit<AiAnswer, 'text'>): Promise<AiAnswer> {
   const q = ctx.question
+  const scope = await resolveScope({
+    id: ctx.userId, tenantId: ctx.tenantId, name: '', role: ctx.role, scope: ctx.scope, amountPermission: false,
+  })
+  const locationSql = scope.allLocations ? '' : (scope.locationIds.length
+    ? ` AND i.location_id IN (${scope.locationIds.map(() => '?').join(',')})` : ' AND 1=0')
+  const locationParams = scope.allLocations ? [] : scope.locationIds
   let text = '我基于当前已授权数据为你分析。'
 
   if (q.includes('缺货') || q.includes('Top3')) {
-    const rows = await db.query('SELECT title, confidence, metrics FROM issues WHERE tenant_id=? AND status=? LIMIT 3', [ctx.tenantId, 'open'])
+    const rows = await db.query(`SELECT i.title,i.confidence,i.metrics FROM issues i WHERE i.tenant_id=? AND i.status='open'${locationSql} LIMIT 3`,
+      [ctx.tenantId, ...locationParams])
     const items = rows.map((r) => `${r.title}（置信度 ${(Number(r.confidence) * 100).toFixed(0)}%，${JSON.parse(r.metrics as string)[0]?.[1] || ''}）`).join('；')
     text = items ? `当前 Top 风险：${items}。点击卡片可查看诊断与方案，确认权在有权者手中。` : '当前无未处理风险预警。'
   } else if (q.includes('温控') || q.includes('温度')) {
-    const rows = await db.query('SELECT title FROM issues WHERE tenant_id=? AND title LIKE ?', [ctx.tenantId, '%温控%'])
+    const rows = await db.query(`SELECT i.title FROM issues i WHERE i.tenant_id=? AND i.title LIKE ?${locationSql}`,
+      [ctx.tenantId, '%温控%', ...locationParams])
     text = rows.length ? `发现温控相关风险：${rows.map((r) => r.title).join('；')}。建议隔离待审批次并通知质量负责人。` : '当前无温控异常。'
   } else if (q.includes('临期') || q.includes('效期')) {
-    text = '当前临期批次：常温乳品 SKU-88213，3 天后到期，库存 46 件，建议优先出清。（数据来自库存快照，生成出库草稿需仓库主管确认）'
+    const batchScope = scope.allLocations ? '' : (scope.locationIds.length
+      ? ` AND s.location_id IN (${scope.locationIds.map(() => '?').join(',')})` : ' AND 1=0')
+    const rows = await db.query(`SELECT sk.code,b.code AS batch,MAX(s.available) AS available,MIN(b.expiry_at) AS expiry_at
+      FROM batches b JOIN skus sk ON sk.id=b.sku_id JOIN snapshots s ON s.batch_id=b.id JOIN locations l ON l.id=s.location_id
+      WHERE sk.tenant_id=? AND b.expiry_at IS NOT NULL AND b.expiry_at<=?${batchScope}
+      GROUP BY sk.id,b.id ORDER BY b.expiry_at ASC LIMIT 3`,
+    [ctx.tenantId, new Date(Date.now() + 14 * 86400000).toISOString(), ...(scope.allLocations ? [] : scope.locationIds)])
+    text = rows.length
+      ? `当前权限内临期批次：${rows.map((r) => `${r.code}/${r.batch}（${String(r.expiry_at).slice(0, 10)}，库存 ${r.available}）`).join('；')}。生成出库草稿需仓库主管确认。`
+      : '当前权限内 14 天无临期批次。'
   } else if (q.includes('调货') || q.includes('功能坞')) {
     text = '已为你生成界面/业务调整草稿，确认后立即生效；AI 不会自动执行，也不会写回 WMS / ERP。'
   } else {

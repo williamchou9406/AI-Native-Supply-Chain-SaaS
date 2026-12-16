@@ -3,6 +3,7 @@ import cors from 'cors'
 import helmet from 'helmet'
 import { config } from './config'
 import { requestLogger } from './middleware/logger'
+import { rateLimit } from './middleware/rateLimit'
 import { notFound, errorHandler } from './middleware/error'
 import { authRouter } from './routes/auth'
 import { ingestRouter } from './routes/ingest'
@@ -11,6 +12,11 @@ import { tasksRouter } from './routes/tasks'
 import { shipmentsRouter } from './routes/shipments'
 import { auditRouter } from './routes/audit'
 import { aiRouter } from './routes/ai'
+import { agentRouter } from './routes/agent'
+import { avatarRouter } from './routes/avatar'
+import { eventsRouter } from './routes/events'
+import { reportsRouter } from './routes/reports'
+import { adminRouter } from './routes/admin'
 
 export function createApp() {
   const app = express()
@@ -18,6 +24,7 @@ export function createApp() {
   app.use(cors({ origin: config.corsOrigin, credentials: true }))
   app.use(express.json({ limit: '2mb' }))
   app.use(requestLogger)
+  app.use(rateLimit('global', config.rateLimit.globalMax, 60_000))
 
   app.get('/health', (_req, res) => res.json({ status: 'ok', driver: config.dbDriver, aiMode: config.aiMode }))
   app.use('/api/auth', authRouter)
@@ -26,7 +33,12 @@ export function createApp() {
   app.use('/api/tasks', tasksRouter)
   app.use('/api/shipments', shipmentsRouter)
   app.use('/api/audit', auditRouter)
-  app.use('/api/ai', aiRouter)
+  app.use('/api/ai', rateLimit('ai', config.rateLimit.aiMax, 60_000), aiRouter)
+  app.use('/api/agent', rateLimit('agent', config.rateLimit.agentMax, 60_000), agentRouter)
+  app.use('/api/avatar', avatarRouter)
+  app.use('/api/events', eventsRouter)
+  app.use('/api/reports', reportsRouter)
+  app.use('/api/admin', adminRouter)
 
   app.use(notFound)
   app.use(errorHandler)

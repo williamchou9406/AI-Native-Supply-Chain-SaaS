@@ -1,7 +1,11 @@
 import jwt from 'jsonwebtoken'
+import { createHash } from 'node:crypto'
 import type { Request, Response, NextFunction } from 'express'
 import { config } from '../config'
 import { db } from '../db'
+
+const ISSUER = 'supply-ai-api'
+const AUDIENCE = 'supply-ai-web'
 
 export interface AuthUser {
   id: string
@@ -9,6 +13,7 @@ export interface AuthUser {
   name: string
   role: string
   scope: string
+  amountPermission: boolean
 }
 
 declare global {
@@ -18,19 +23,51 @@ declare global {
   }
 }
 
-export function signToken(user: AuthUser): string {
-  return jwt.sign(user, config.jwtSecret, { expiresIn: '8h' })
+function hashVersion(value: unknown) {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16)
 }
 
-export function authMiddleware(req: Request, res: Response, next: NextFunction) {
+export function authVersion(user: Pick<AuthUser, 'tenantId' | 'role' | 'scope' | 'amountPermission'>) {
+  return hashVersion([user.tenantId, user.role, user.scope, user.amountPermission])
+}
+
+export function signToken(user: AuthUser): string {
+  return jwt.sign(
+    { ...user, iss: ISSUER, aud: AUDIENCE, ver: authVersion(user) },
+    config.jwtSecret,
+    { expiresIn: '8h', subject: user.id, jwtid: crypto.randomUUID() },
+  )
+}
+
+export async function authMiddleware(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization
   if (!header?.startsWith('Bearer ')) {
     res.status(401).json({ code: 401, message: '未登录或凭证缺失' })
     return
   }
   try {
-    const payload = jwt.verify(header.slice(7), config.jwtSecret) as AuthUser
-    req.user = payload
+    const payload = jwt.verify(header.slice(7), config.jwtSecret, { issuer: ISSUER, audience: AUDIENCE }) as jwt.JwtPayload
+    if (!payload.sub || typeof payload.tenantId !== 'string' || typeof payload.role !== 'string'
+      || typeof payload.scope !== 'string' || typeof payload.amountPermission !== 'boolean') {
+      res.status(401).json({ code: 401, message: '凭证声明无效' })
+      return
+    }
+    const rows = await db.query('SELECT id,tenant_id,name,role,scope,amount_permission FROM users WHERE id=?', [payload.sub])
+    const user = rows[0]
+    if (!user || user.tenant_id !== payload.tenantId) {
+      res.status(401).json({ code: 401, message: '账号不存在或已变更' })
+      return
+    }
+    const current: AuthUser = {
+      id: String(user.id), tenantId: String(user.tenant_id), name: String(user.name),
+      role: String(user.role), scope: String(user.scope),
+      amountPermission: ['城市经理', '供应链计划', '系统管理员'].includes(String(user.role)) || Number(user.amount_permission) === 1,
+    }
+    if (payload.ver !== authVersion(current)) {
+      res.status(401).json({ code: 401, message: '权限已变更，请重新登录' })
+      return
+    }
+    req.user = current
     next()
   } catch (e) {
     console.error('Token 校验失败', e)
@@ -65,5 +102,6 @@ export async function findUserByName(identifier: string): Promise<(AuthUser & { 
   return {
     id: r.id as string, tenantId: r.tenant_id as string, name: r.name as string,
     role: r.role as string, scope: r.scope as string, password: r.password as string,
+    amountPermission: Number(r.amount_permission ?? 0) === 1 || ['城市经理', '供应链计划', '系统管理员'].includes(String(r.role)),
   }
 }

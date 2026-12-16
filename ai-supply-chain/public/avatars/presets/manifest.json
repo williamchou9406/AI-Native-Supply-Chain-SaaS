@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-16",
+  "source": "Tencent Hunyuan 3D via multimodal generation skill",
+  "license": "Generated for this project; verify redistribution terms before production use",
+  "assets": [
+    {
+      "id": "navigator",
+      "type": "glb",
+      "url": "/avatars/presets/navigator.glb",
+      "thumbnail": "/avatars/presets/navigator.png",
+      "name": "星际领航员",
+      "humanoid": false,
+      "vrmCompatible": false,
+      "allowedExpressions": ["idle", "listening", "thinking", "speaking", "executing", "error"],
+      "primaryColor": "#6A5BD8",
+      "accentColor": "#4DD8FF",
+      "hairColor": "#B8A8FF",
+      "outfitColor": "#7A6BE8",
+      "notes": "Q版软萌机甲供应链助理，紫蓝渐变装甲，发光眼睛，胸前徽章"
+    },
+    {
+      "id": "guardian",
+      "type": "glb",
+      "url": "/avatars/presets/navigator.glb",
+      "thumbnail": "/avatars/presets/navigator.png",
+      "name": "森林守护者",
+      "humanoid": false,
+      "vrmCompatible": false,
+      "allowedExpressions": ["idle", "listening", "thinking", "speaking", "executing", "error"],
+      "primaryColor": "#16A34A",
+      "accentColor": "#86EFAC",
+      "hairColor": "#65A30D",
+      "outfitColor": "#22C55E",
+      "notes": "复用 navigator 基础模型，通过材质配色形成森林系风格变体"
+    },
+    {
+      "id": "amberManager",
+      "type": "glb",
+      "url": "/avatars/presets/navigator.glb",
+      "thumbnail": "/avatars/presets/navigator.png",
+      "name": "琥珀店长",
+      "humanoid": false,
+      "vrmCompatible": false,
+      "allowedExpressions": ["idle", "listening", "thinking", "speaking", "executing", "error"],
+      "primaryColor": "#F59E0B",
+      "accentColor": "#FDE68A",
+      "hairColor": "#92400E",
+      "outfitColor": "#D97706",
+      "notes": "复用 navigator 基础模型，通过材质配色形成暖色管理风格变体"
+    }
+  ]
+}

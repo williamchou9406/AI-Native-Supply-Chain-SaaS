@@ -1,0 +1,73 @@
+import { ArrowUpRight, Check, Loader2, RotateCcw, Sparkles } from 'lucide-react'
+import { useAgentStore } from '../../store/agent'
+import type { AgentTaskCard, TaskCardPriority } from '../../types'
+
+const priorityOrder: Record<TaskCardPriority, number> = { urgent: 0, high: 1, mid: 2, low: 3 }
+
+const statusLabel: Record<AgentTaskCard['status'], string> = {
+  pending: '点击执行',
+  running: '分析中',
+  awaiting_confirm: '待授权',
+  done: '已完成',
+  failed: '重试',
+}
+
+export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
+  const runTaskCard = useAgentStore((s) => s.runTaskCard)
+  const thinking = useAgentStore((s) => s.thinking)
+  const sorted = [...cards].sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority])
+  const urgent = sorted.filter((c) => c.priority === 'urgent').length
+  const high = sorted.filter((c) => c.priority === 'high').length
+  const done = sorted.filter((c) => c.status === 'done').length
+
+  return (
+    <section className="task-deck" aria-label="今日任务卡清单">
+      <header className="task-deck-head">
+        <div>
+          <b><Sparkles size={14} aria-hidden="true" /> 今日工作清单</b>
+          <span>共 {sorted.length} 项 · {urgent} 项紧急 · {high} 项高优先级 · 已完成 {done} 项</span>
+        </div>
+        <small>按优先级排列，点击卡片即开始执行</small>
+      </header>
+      <div className="task-card-grid">
+        {sorted.map((card, index) => {
+          const busy = thinking || card.status === 'running' || card.status === 'awaiting_confirm' || card.status === 'done'
+          return (
+            <button
+              key={card.id}
+              type="button"
+              data-kind={card.kind}
+              className={`task-card priority-${card.priority} status-${card.status}`}
+              disabled={busy}
+              onClick={() => runTaskCard(card)}
+              aria-label={`${card.priorityLabel} ${card.title}，${statusLabel[card.status]}`}
+            >
+              <div className="task-card-top">
+                <span className="task-order">{String(index + 1).padStart(2, '0')}</span>
+                <span className={`task-priority ${card.priority}`}>{card.priorityLabel}</span>
+                <span className="task-status">{statusLabel[card.status]}</span>
+              </div>
+              <b className="task-title">{card.title}</b>
+              <p className="task-summary">{card.summary}</p>
+              <div className="task-suggestion">
+                <span>建议值</span>
+                <strong>{card.suggestion}</strong>
+              </div>
+              {card.impact && <small className="task-impact">{card.impact}</small>}
+              <div className="task-card-foot">
+                <span>{card.source}</span>
+                <em>
+                  {card.status === 'running' && <Loader2 size={13} className="spin" aria-hidden="true" />}
+                  {card.status === 'done' && <Check size={13} aria-hidden="true" />}
+                  {card.status === 'failed' && <RotateCcw size={13} aria-hidden="true" />}
+                  {card.status === 'pending' && <ArrowUpRight size={13} aria-hidden="true" />}
+                  {statusLabel[card.status]}
+                </em>
+              </div>
+            </button>
+          )
+        })}
+      </div>
+    </section>
+  )
+}

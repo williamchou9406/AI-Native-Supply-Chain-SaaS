@@ -1,14 +1,18 @@
 import { Router } from 'express'
+import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { db } from '../db'
 import { ok, fail } from '../http'
 import { authMiddleware, canConfirmCrossStore } from '../middleware/auth'
 import { audit } from '../modules/audit/auditService'
+import { getIssue, listIssues } from '../modules/domain/issueService'
+import { resolveScope, withinScope } from '../modules/auth/scopeService'
 
 export const issuesRouter = Router()
 issuesRouter.use(authMiddleware)
 
-function rowToIssue(r: Record<string, unknown>) {
+function rowToIssue(value: unknown) {
+  const r = value as Record<string, unknown>
   return {
     id: r.id, level: r.level, title: r.title, description: r.description,
     metrics: JSON.parse(r.metrics as string), rootCause: r.root_cause,
@@ -20,17 +24,29 @@ function rowToIssue(r: Record<string, unknown>) {
 
 issuesRouter.get('/', async (req, res) => {
   const status = (req.query.status as string) || 'open'
-  const rows = await db.query('SELECT * FROM issues WHERE tenant_id=? AND status=? ORDER BY detected_at DESC LIMIT 20', [req.user!.tenantId, status])
+  const scope = await resolveScope(req.user!)
+  const rows = await listIssues(req.user!.tenantId, 20, scope.locationIds, status)
   ok(res, rows.map(rowToIssue))
 })
 
+async function loadScopedIssue(req: Request, res: Response) {
+  const issue = await getIssue(req.user!.tenantId, req.params.id as string)
+  const scope = await resolveScope(req.user!)
+  if (!issue || !withinScope(scope, issue.location_id)) {
+    fail(res, 404, '预警不存在或超出当前权限范围')
+    return null
+  }
+  return { issue, scope }
+}
+
 issuesRouter.get('/:id', async (req, res) => {
-  const rows = await db.query('SELECT * FROM issues WHERE id=? AND tenant_id=?', [req.params.id, req.user!.tenantId])
-  if (rows.length === 0) { fail(res, 404, '预警不存在或无权访问'); return }
-  ok(res, rowToIssue(rows[0]))
+  const loaded = await loadScopedIssue(req, res)
+  if (loaded) ok(res, rowToIssue(loaded.issue as unknown as Record<string, unknown>))
 })
 
 issuesRouter.get('/:id/solutions', async (req, res) => {
+  const loaded = await loadScopedIssue(req, res)
+  if (!loaded) return
   const rows = await db.query('SELECT * FROM solutions WHERE issue_id=? ORDER BY kind DESC', [req.params.id])
   ok(res, rows.map((s) => ({
     id: s.id, kind: s.kind, title: s.title, description: s.description, eta: s.eta,
@@ -46,10 +62,12 @@ issuesRouter.post('/:id/confirm', async (req, res) => {
 
   const issueRows = await db.query('SELECT * FROM issues WHERE id=? AND tenant_id=?', [req.params.id, req.user!.tenantId])
   if (issueRows.length === 0) { fail(res, 404, '预警不存在'); return }
+  const scope = await resolveScope(req.user!)
+  if (!withinScope(scope, String(issueRows[0].location_id))) { fail(res, 403, '超出当前数据权限范围'); return }
 
-  // ABAC：跨店调货（方案含 from≠to）要求城市经理及以上
-  const solRows = await db.query('SELECT * FROM solutions WHERE id=?', [parsed.data.solutionId])
-  if (solRows.length === 0) { fail(res, 404, '方案不存在'); return }
+  // ABAC：跨店调货（方案含 from≠to）要求城市经理及以上；方案必须归属当前预警
+  const solRows = await db.query('SELECT * FROM solutions WHERE id=? AND issue_id=?', [parsed.data.solutionId, req.params.id])
+  if (solRows.length === 0) { fail(res, 404, '方案不存在或不属于该预警'); return }
   const quantities = JSON.parse(solRows[0].quantities as string) as { from: string; to: string }[]
   const crossStore = quantities.some((q) => q.from !== q.to && q.from)
   if (crossStore && !canConfirmCrossStore(req.user!)) {

@@ -8,7 +8,7 @@
 html[data-theme='light'] {
   --bg: #f5f5f7; --bg2: #ebebf0; --stage: #ffffff;
   --text: #1d1d1f; --text2: #6e6e73; --text3: #a1a1a6;
-  --surface: rgba(255,255,255,.72); --surface-solid: #ffffff;
+  --surface: rgba(255,255,255,.72); --surface-solid: #ffffff; --card: rgba(255,255,255,.9);
   --line: rgba(0,0,0,.08); --line2: rgba(0,0,0,.05);
   --shadow: 0 18px 60px rgba(0,0,0,.10), 0 2px 8px rgba(0,0,0,.05);
   --chip: rgba(0,0,0,.04);
@@ -24,7 +24,7 @@ html[data-theme='light'] {
 html[data-theme='dark'] {
   --bg: #000000; --bg2: #0a0a0c; --stage: #0d0d10;
   --text: #f5f5f7; --text2: #a1a1a6; --text3: #6e6e73;
-  --surface: rgba(28,28,32,.72); --surface-solid: #16161a;
+  --surface: rgba(28,28,32,.72); --surface-solid: #16161a; --card: rgba(28,28,32,.9);
   --line: rgba(255,255,255,.12); --line2: rgba(255,255,255,.07);
   --shadow: 0 24px 70px rgba(0,0,0,.6), 0 2px 10px rgba(0,0,0,.5);
   --chip: rgba(255,255,255,.07);

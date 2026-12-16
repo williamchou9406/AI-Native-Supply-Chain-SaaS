@@ -15,6 +15,7 @@ aiRouter.post('/chat', async (req, res) => {
   const answer = await askAi({
     question: parsed.data.question,
     tenantId: req.user!.tenantId,
+    userId: req.user!.id,
     scope: req.user!.scope,
     role: req.user!.role,
   })
@@ -27,6 +28,7 @@ aiRouter.post('/explain', async (req, res) => {
   const answer = await askAi({
     question: parsed.data.question,
     tenantId: req.user!.tenantId,
+    userId: req.user!.id,
     scope: req.user!.scope,
     role: req.user!.role,
   })

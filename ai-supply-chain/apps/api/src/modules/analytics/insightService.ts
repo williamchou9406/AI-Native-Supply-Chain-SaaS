@@ -1,0 +1,200 @@
+import { db } from '../../db'
+import type { AuthUser } from '../../middleware/auth'
+import { resolveScope, withinScope, type ScopeInfo } from '../auth/scopeService'
+import { listIssues } from '../domain/issueService'
+import { listSolutions } from '../domain/issueService'
+import { scoreSolutions } from '../agent/solutionScorer'
+import { getFinanceSummary } from './financeAnalytics'
+
+export type InsightKind = 'risk' | 'expiry' | 'stock' | 'logistics' | 'finance' | 'demand' | 'coverage'
+
+export interface InsightCard {
+  id: string
+  kind: InsightKind
+  title: string
+  signal: string
+  prediction: string
+  suggestion: string
+  confidence: number
+  priority: 'urgent' | 'high' | 'mid' | 'low'
+  locationId: string
+  locationName: string
+  prompt: string
+  synthetic: boolean
+}
+
+const order = { urgent: 0, high: 1, mid: 2, low: 3 }
+
+function scopeFilter(scope: ScopeInfo, column = 's.location_id'): { sql: string; params: string[] } {
+  if (scope.allLocations) return { sql: '', params: [] }
+  if (!scope.locationIds.length) return { sql: ' AND 1=0', params: [] }
+  return { sql: ` AND ${column} IN (${scope.locationIds.map(() => '?').join(',')})`, params: scope.locationIds }
+}
+
+export async function buildInsights(user: AuthUser, limit = 10): Promise<InsightCard[]> {
+  const scope = await resolveScope(user)
+  const cards: InsightCard[] = []
+  const issueRows = (await listIssues(user.tenantId, 8, scope.locationIds, 'all')).filter((i) => i.status !== 'rejected')
+
+  for (const issue of issueRows) {
+    const scored = scoreSolutions(await listSolutions(issue.id, 2), Number(issue.confidence))
+    const confidence = Number(issue.confidence || 0.7)
+    cards.push({
+      id: `risk:${issue.id}`,
+      kind: 'risk',
+      title: issue.title,
+      signal: `${issue.description || issue.root_cause}（置信度 ${Math.round(confidence * 100)}%）`,
+      prediction: confidence >= 0.8 ? '未来 24 小时内可能扩大为缺货或客户投诉' : '未来 3 天内若未处置，可能影响门店履约',
+      suggestion: scored[0] ? `按建议值 ${scored[0].score} 采用「${scored[0].title}」` : '先做只读分析，再确定处置方案',
+      confidence,
+      priority: issue.level === 'urgent' ? 'urgent' : confidence >= 0.8 ? 'high' : 'mid',
+      locationId: String(issue.location_id),
+      locationName: scope.locationNames[scope.locationIds.indexOf(String(issue.location_id))] || '当前权限范围',
+      prompt: `[insight:risk:${issue.id}] ${issue.title}`,
+      synthetic: true,
+    })
+  }
+
+  const snapshotFilter = scopeFilter(scope)
+  const lowStock = await db.query(`SELECT s.location_id,s.sku_id,s.available,sk.code AS sku,l.name AS location
+    FROM snapshots s JOIN skus sk ON sk.id=s.sku_id JOIN locations l ON l.id=s.location_id
+    WHERE l.tenant_id=? AND s.available<=12${snapshotFilter.sql} ORDER BY s.available ASC LIMIT 8`,
+  [user.tenantId, ...snapshotFilter.params])
+  for (const row of lowStock) {
+    const available = Number(row.available || 0)
+    cards.push({
+      id: `stock:${String(row.location_id)}:${String(row.sku_id)}`,
+      kind: 'stock',
+      title: `${String(row.sku)}${String(row.code || '')} 库存偏低`,
+      signal: `${String(row.location)} 可用库存 ${available} 件`,
+      prediction: available <= 6 ? '按近 7 日销售速度，可能在 2 天内断货' : '可能在 3–5 天内触发安全库存预警',
+      suggestion: '先核对在途与相邻店库存，再决定是否申请调拨',
+      confidence: Math.min(0.95, 0.62 + (12 - available) * 0.03),
+      priority: available <= 6 ? 'high' : 'mid',
+      locationId: String(row.location_id),
+      locationName: String(row.location),
+      prompt: `[insight:stock:${String(row.sku_id)}] ${String(row.code || '')} 库存偏低`,
+      synthetic: true,
+    })
+  }
+
+  const expiryFilter = scopeFilter(scope)
+  const expiry = await db.query(`SELECT b.code AS batch,b.expiry_at,s.location_id,s.available,sk.code AS sku,l.name AS location
+    FROM snapshots s JOIN batches b ON b.id=s.batch_id JOIN skus sk ON sk.id=s.sku_id JOIN locations l ON l.id=s.location_id
+    WHERE l.tenant_id=? AND b.expiry_at IS NOT NULL AND b.expiry_at<=?${expiryFilter.sql} LIMIT 8`,
+  [user.tenantId, new Date(Date.now() + 7 * 86400000).toISOString(), ...expiryFilter.params])
+  for (const row of expiry) {
+    const days = Math.max(0, Math.ceil((new Date(String(row.expiry_at)).getTime() - Date.now()) / 86400000))
+    cards.push({
+      id: `expiry:${String(row.batch)}:${String(row.location_id)}`,
+      kind: 'expiry',
+      title: `${String(row.sku)} 临期批次 ${String(row.batch)}`,
+      signal: `${String(row.location)} 剩余 ${Number(row.available || 0)} 件，距到期 ${days} 天`,
+      prediction: days <= 2 ? '若不处理，可能在到期前无法售罄' : '未来一周存在临期报废风险',
+      suggestion: '生成促销或捆绑销售草稿，人工审核后执行',
+      confidence: 0.86,
+      priority: days <= 2 ? 'urgent' : 'mid',
+      locationId: String(row.location_id),
+      locationName: String(row.location),
+      prompt: `[insight:expiry:${String(row.batch)}] ${String(row.sku)} 临期处置`,
+      synthetic: true,
+    })
+  }
+
+  const shipments = await db.query('SELECT * FROM shipments WHERE tenant_id=? AND progress<100 ORDER BY eta ASC LIMIT 10', [user.tenantId])
+  for (const row of shipments) {
+    const locationId = scope.locationIds.find((id) => scope.locationNames[scope.locationIds.indexOf(id)] === String(row.to_loc))
+    if (!withinScope(scope, locationId) && !scope.allLocations) continue
+    cards.push({
+      id: `logistics:${String(row.id)}`,
+      kind: 'logistics',
+      title: `运单 ${String(row.code)} 进度待跟进`,
+      signal: `${String(row.from_loc)} → ${String(row.to_loc)}，当前进度 ${Number(row.progress || 0)}%，ETA ${String(row.eta)}`,
+      prediction: Number(row.progress || 0) < 50 ? '存在延误风险，可能影响门店收货' : '接近到店，需准备签收复核',
+      suggestion: '核对物流轨迹并准备收货回单，异常节点交人工处理',
+      confidence: 0.72,
+      priority: Number(row.progress || 0) < 50 ? 'mid' : 'low',
+      locationId: locationId || '',
+      locationName: String(row.to_loc),
+      prompt: `[insight:logistics:${String(row.id)}] ${String(row.code)} 进度跟进`,
+      synthetic: true,
+    })
+  }
+
+  if (user.amountPermission) {
+    const finance = await getFinanceSummary(user.tenantId, 'day', scope.locationIds)
+    if (finance.current.amount > 0) {
+      cards.push({
+        id: 'finance:day',
+        kind: 'finance',
+        title: '当日销售波动预测',
+        signal: `当日销售 ￥${finance.current.amount}，环比 ${(finance.mom * 100).toFixed(1)}%`,
+        prediction: finance.mom < -0.05 ? '按当前趋势，明日销售可能继续下滑' : '当前趋势稳定，建议保持现有备货节奏',
+        suggestion: '复核渠道口径与重点 SKU 动销，再决定是否调整补货',
+        confidence: 0.68,
+        priority: finance.mom < -0.05 ? 'high' : 'low',
+        locationId: scope.locationIds[0] || '',
+        locationName: scope.locationNames[0] || '当前权限范围',
+        prompt: '[insight:finance:day] 复核当日销售波动',
+        synthetic: true,
+      })
+    }
+  }
+
+  const currentFrom = new Date(Date.now() - 7 * 86400000).toISOString()
+  const previousFrom = new Date(Date.now() - 14 * 86400000).toISOString()
+  const salesFilter = scope.allLocations ? '' : (scope.locationIds.length ? ` AND f.location_id IN (${scope.locationIds.map(() => '?').join(',')})` : ' AND 1=0')
+  const trends = await db.query(`SELECT sk.code AS sku,l.name AS location,l.id AS location_id,
+      SUM(CASE WHEN f.occurred_at>=? THEN f.amount ELSE 0 END) AS current_amount,
+      SUM(CASE WHEN f.occurred_at<? THEN f.amount ELSE 0 END) AS previous_amount
+    FROM sales_facts f JOIN skus sk ON sk.id=f.sku_id JOIN locations l ON l.id=f.location_id
+    WHERE f.tenant_id=? AND f.occurred_at>=?${salesFilter}
+    GROUP BY f.sku_id,f.location_id ORDER BY current_amount ASC LIMIT 8`,
+  [currentFrom, currentFrom, user.tenantId, previousFrom, ...(scope.allLocations ? [] : scope.locationIds)])
+  for (const row of trends) {
+    const current = Number(row.current_amount || 0)
+    const previous = Number(row.previous_amount || 0)
+    const rate = previous > 0 ? (current - previous) / previous : current > 0 ? 1 : 0
+    cards.push({
+      id: `demand:${String(row.location_id)}:${String(row.sku)}`,
+      kind: 'demand',
+      title: `${String(row.sku)} 动销趋势异常`,
+      signal: `${String(row.location)} 近 7 日 ￥${current}，前 7 日 ￥${previous}`,
+      prediction: rate < -0.1 ? '按当前趋势，未来一周该 SKU 可能持续走低' : '销售走强，未来一周可能出现备货缺口',
+      suggestion: rate < -0.1 ? '复核陈列与促销，再决定是否调价' : '核对在途库存并提前补货',
+      confidence: 0.64,
+      priority: rate < -0.1 ? 'mid' : 'low',
+      locationId: String(row.location_id),
+      locationName: String(row.location),
+      prompt: `[insight:demand:${String(row.sku)}] ${String(row.sku)} 动销趋势`,
+      synthetic: true,
+    })
+  }
+
+  const coverageFilter = scopeFilter(scope, 'l.id')
+  const coverage = await db.query(`SELECT l.id AS location_id,l.name AS location,COUNT(s.id) AS skus,
+      SUM(CASE WHEN s.available<=20 THEN 1 ELSE 0 END) AS low_count
+    FROM locations l LEFT JOIN snapshots s ON s.location_id=l.id
+    WHERE l.tenant_id=?${coverageFilter.sql} GROUP BY l.id,l.name HAVING low_count>0 OR skus<5 LIMIT 8`,
+  [user.tenantId, ...coverageFilter.params])
+  for (const row of coverage) {
+    cards.push({
+      id: `coverage:${String(row.location_id)}`,
+      kind: 'coverage',
+      title: `${String(row.location)} 库存结构待优化`,
+      signal: `在架 ${Number(row.skus || 0)} 个 SKU，其中 ${Number(row.low_count || 0)} 个低于安全库存`,
+      prediction: '结构失衡可能影响后续补货效率与门店履约',
+      suggestion: '先做只读复核，再生成调拨 / 补货草稿等待授权',
+      confidence: 0.58,
+      priority: Number(row.low_count || 0) > 1 ? 'mid' : 'low',
+      locationId: String(row.location_id),
+      locationName: String(row.location),
+      prompt: `[insight:coverage:${String(row.location_id)}] ${String(row.location)} 库存结构优化`,
+      synthetic: true,
+    })
+  }
+
+  return cards
+    .sort((a, b) => order[a.priority] - order[b.priority] || b.confidence - a.confidence)
+    .slice(0, limit)
+}

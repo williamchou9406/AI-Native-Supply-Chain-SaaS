@@ -115,10 +115,139 @@ describe('MVP 核心闭环 API 集成测试', () => {
     }
   })
 
-  it('审计记录可查询', async () => {
-    const res = await request(app).get('/api/audit').set('Authorization', `Bearer ${token}`)
+  it('方案不属于当前预警时拒绝确认', async () => {
+    const issues = await request(app).get('/api/issues').set('Authorization', `Bearer ${token}`)
+    if (issues.body.data.length < 2) return
+    const [first, second] = issues.body.data
+    const sols = await request(app).get(`/api/issues/${second.id}/solutions`).set('Authorization', `Bearer ${token}`)
+    if (!sols.body.data.length) return
+    const res = await request(app).post(`/api/issues/${first.id}/confirm`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ solutionId: sols.body.data[0].id, action: 'confirm' })
+    expect([400, 404]).toContain(res.status)
+  })
+
+  it('伪造或失效凭证被拒绝', async () => {
+    const res = await request(app).get('/api/tasks').set('Authorization', 'Bearer forged.token.value')
+    expect(res.status).toBe(401)
+  })
+
+  it('预测卡授权后生成真实草稿记录', async () => {
+    const brief = await request(app).get('/api/reports/briefing').set('Authorization', `Bearer ${token}`)
+    const prompt = brief.body.data.insights.find((i: { kind: string }) =>
+      ['stock', 'coverage', 'demand', 'expiry'].includes(i.kind))?.prompt
+    if (!prompt) return
+    const analyzed = await request(app).post('/api/agent/message')
+      .set('Authorization', `Bearer ${token}`).send({ message: prompt })
+    const confirmationId = analyzed.body.data.pendingConfirmation?.id
+    expect(confirmationId).toBeTruthy()
+
+    const confirmed = await request(app).post('/api/agent/confirm')
+      .set('Authorization', `Bearer ${token}`).send({ confirmationId })
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body.data.answer).toContain('草稿')
+    const me = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`)
+    const drafts = await db.query('SELECT id,kind,status FROM agent_drafts WHERE tenant_id=? AND user_id=?',
+      [me.body.data.tenantId, me.body.data.id])
+    expect(drafts.length).toBeGreaterThan(0)
+    expect(drafts[0].status).toBe('draft')
+  })
+
+  it('审计记录仅对全范围角色开放', async () => {
+    const denied = await request(app).get('/api/audit').set('Authorization', `Bearer ${token}`)
+    expect(denied.status).toBe(403)
+    const admin = await request(app).post('/api/auth/login').send({ name: 'admin', password: 'Admin@123456' })
+    const res = await request(app).get('/api/audit').set('Authorization', `Bearer ${admin.body.data.token}`)
     expect(res.status).toBe(200)
     expect(res.body.data.length).toBeGreaterThan(0)
+  })
+
+  it('主动汇报返回任务卡，点击任务卡自动执行并生成进度计划', async () => {
+    const brief = await request(app).get('/api/reports/briefing').set('Authorization', `Bearer ${token}`)
+    expect(brief.status).toBe(200)
+    const cards = brief.body.data.taskCards
+    expect(Array.isArray(cards)).toBe(true)
+    expect(cards.length).toBeGreaterThan(0)
+    expect(cards[0]).toHaveProperty('priorityLabel')
+    expect(cards[0]).toHaveProperty('suggestion')
+    expect(cards[0]).toHaveProperty('prompt')
+    expect(brief.body.data.taskSummary.total).toBe(cards.length)
+
+    const card = cards.find((c: { kind: string }) => c.kind === 'inspection') || cards[0]
+    const executed = await request(app).post('/api/agent/message')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ message: card.prompt })
+    expect(executed.status).toBe(200)
+    expect(executed.body.data.plans.length).toBeGreaterThan(0)
+    expect(executed.body.data.reasoning.length).toBeGreaterThan(0)
+    expect(executed.body.data.answer).toContain('任务卡')
+  })
+})
+
+describe('权限边界：数据范围与预测洞察', () => {
+  let adminToken = ''
+  let storeToken = ''
+  let storeLocations: string[] = []
+
+  beforeAll(async () => {
+    const admin = await request(app).post('/api/auth/login').send({ name: 'admin', password: 'Admin@123456' })
+    const store = await request(app).post('/api/auth/login').send({ name: '李伟', password: 'demo1234' })
+    adminToken = admin.body.data.token
+    storeToken = store.body.data.token
+    const me = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${storeToken}`)
+    storeLocations = me.body.data.allowedLocations || []
+  })
+
+  it('店长登录响应携带机读数据边界，且不含金额权限', async () => {
+    const me = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${storeToken}`)
+    expect(me.body.data.allLocations).toBe(false)
+    expect(me.body.data.allowedLocations).toEqual(storeLocations)
+    expect(me.body.data.amountPermission).toBe(false)
+    expect(me.body.data.permissions).not.toContain('read:finance')
+  })
+
+  it('店长晨报中的风险、任务卡与预测卡均在本店范围内', async () => {
+    const brief = await request(app).get('/api/reports/briefing').set('Authorization', `Bearer ${storeToken}`)
+    expect(brief.status).toBe(200)
+    const data = brief.body.data
+    expect(data.permission.allLocations).toBe(false)
+    expect(data.finance).toBeNull()
+    expect(data.insights.length).toBeGreaterThan(0)
+    expect(data.taskCards.every((c: { locationName?: string }) => !c.locationName || storeLocations.includes(c.locationName))).toBe(true)
+    expect(data.insights.every((i: { locationName: string }) => storeLocations.includes(i.locationName))).toBe(true)
+    expect(data.insights.some((i: { kind: string }) => i.kind === 'finance')).toBe(false)
+  })
+
+  it('店长只能看到本店任务与运单', async () => {
+    const storeIssues = await request(app).get('/api/issues?status=all').set('Authorization', `Bearer ${storeToken}`)
+    const allowedIssueIds = new Set(storeIssues.body.data.map((i: { id: string }) => i.id))
+    const tasks = await request(app).get('/api/tasks').set('Authorization', `Bearer ${storeToken}`)
+    expect(tasks.status).toBe(200)
+    expect(tasks.body.data.every((t: { issueId: string }) => allowedIssueIds.has(t.issueId))).toBe(true)
+
+    const shipments = await request(app).get('/api/shipments').set('Authorization', `Bearer ${storeToken}`)
+    expect(shipments.status).toBe(200)
+    expect(shipments.body.data.every((s: { from: string; to: string }) =>
+      storeLocations.includes(s.from) || storeLocations.includes(s.to))).toBe(true)
+  })
+
+  it('管理员视角生成最多 10 张预测卡', async () => {
+    const brief = await request(app).get('/api/reports/briefing').set('Authorization', `Bearer ${adminToken}`)
+    expect(brief.status).toBe(200)
+    expect(brief.body.data.insights.length).toBeGreaterThan(0)
+    expect(brief.body.data.insights.length).toBeLessThanOrEqual(10)
+  })
+
+  it('范围外预警详情与方案不可访问', async () => {
+    const adminIssues = await request(app).get('/api/issues').set('Authorization', `Bearer ${adminToken}`)
+    const storeIssues = await request(app).get('/api/issues').set('Authorization', `Bearer ${storeToken}`)
+    const storeIds = new Set(storeIssues.body.data.map((i: { id: string }) => i.id))
+    const outside = adminIssues.body.data.find((i: { id: string }) => !storeIds.has(i.id))
+    if (!outside) return
+    const detail = await request(app).get(`/api/issues/${outside.id}`).set('Authorization', `Bearer ${storeToken}`)
+    expect(detail.status).toBe(404)
+    const solutions = await request(app).get(`/api/issues/${outside.id}/solutions`).set('Authorization', `Bearer ${storeToken}`)
+    expect(solutions.status).toBe(404)
   })
 })
 

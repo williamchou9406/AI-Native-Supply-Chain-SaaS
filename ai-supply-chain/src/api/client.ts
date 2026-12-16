@@ -11,7 +11,7 @@ function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
 }
 
 interface ApiOptions {
-  method?: 'GET' | 'POST' | 'PATCH'
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT'
   body?: unknown
   auth?: boolean
 }
@@ -34,6 +34,53 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     throw new Error(json.message || `请求失败 (${res.status})`)
   }
   return json.data
+}
+
+export async function getAvatarConfig<T>() { return api<T>('/api/avatar/config') }
+export async function saveAvatarConfig<T>(config: unknown) { return api<T>('/api/avatar/config', { method: 'PUT', body: config }) }
+export async function generateAvatar<T>(preference: { style: string; tone: string; nameHint?: string }) {
+  return api<T>('/api/avatar/generate', { method: 'POST', body: preference })
+}
+export async function sendAgentMessage<T>(message: string, sessionId?: string) {
+  return api<T>('/api/agent/message', { method: 'POST', body: { message, sessionId } })
+}
+export async function confirmAgentAction<T>(confirmationId: string) {
+  return api<T>('/api/agent/confirm', { method: 'POST', body: { confirmationId } })
+}
+export async function getBriefing<T>() { return api<T>('/api/reports/briefing') }
+export async function getCurrentUser<T>() { return api<T>('/api/auth/me') }
+export async function getFinanceSummary<T>(period: 'day' | 'week' | 'month' = 'day') {
+  return api<T>(`/api/reports/finance?period=${period}`)
+}
+export async function triggerAgentJob<T>(name: string) {
+  return api<T>(`/api/admin/agent/jobs/${name}/trigger`, { method: 'POST' })
+}
+export function subscribePlan<T>(planId: string, onEvent: (payload: T) => void) {
+  const controller = new AbortController()
+  const token = storage().getItem('supply_token')
+  void (async () => {
+    const res = await fetch(`${API_BASE}/api/agent/plans/${encodeURIComponent(planId)}/stream`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: controller.signal,
+    })
+    if (!res.ok || !res.body) throw new Error(`进度订阅失败 (${res.status})`)
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const frames = buffer.split('\n\n')
+      buffer = frames.pop() || ''
+      for (const frame of frames) {
+        const line = frame.split('\n').find((l) => l.startsWith('data:'))
+        if (!line) continue
+        try { onEvent(JSON.parse(line.slice(5).trim()) as T) } catch (e) { console.error('进度事件解析失败', e) }
+      }
+    }
+  })().catch((e) => { if (!controller.signal.aborted) console.error('进度订阅中断', e) })
+  return { close: () => controller.abort() }
 }
 
 export function setToken(token: string) { storage().setItem('supply_token', token) }

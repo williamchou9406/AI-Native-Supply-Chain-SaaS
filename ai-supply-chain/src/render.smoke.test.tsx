@@ -43,10 +43,10 @@ describe('页面渲染冒烟测试（捕获运行时崩溃）', () => {
 
     await act(async () => { root.render(React.createElement(App)) })
     await act(async () => {
-      useUIStore.getState().login({ name: '张敏', role: '城市经理', scope: '本城' })
+      useUIStore.getState().login({ id: 'demo-user', name: '张敏', role: '城市经理', scope: '本城', amountPermission: true })
     })
 
-    const screens = ['home', 'plan', 'ren', 'chang', 'huo', 'logi', 'settings', 'login'] as const
+    const screens = ['home', 'plan', 'ren', 'chang', 'huo', 'logi', 'expiry', 'insights', 'ops', 'settings', 'login'] as const
     for (const s of screens) {
       await act(async () => { useUIStore.getState().setScreen(s) })
       expect(container.innerHTML.length, `页面 ${s} 不应空白`).toBeGreaterThan(50)

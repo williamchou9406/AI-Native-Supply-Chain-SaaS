@@ -2,7 +2,10 @@ import { useState } from 'react'
 import { useUIStore, type UserRole } from '../store/ui'
 import { api, setToken } from '../api/client'
 
-interface LoginResponse { token: string; user: { id: string; name: string; role: string; scope: string } }
+interface LoginResponse { token: string; user: {
+  id: string; name: string; role: string; scope: string; tenantId?: string; amountPermission: boolean
+  allLocations?: boolean; allowedLocations?: string[]; allowedLocationIds?: string[]; permissions?: string[]
+} }
 type Tab = 'login' | 'register'
 
 const demoAccounts = [
@@ -35,7 +38,15 @@ export default function LoginPage() {
       method: 'POST', body: { name: username.trim(), password }, auth: false,
     }).then((res) => {
       setToken(res.token)
-      login({ name: res.user.name, role: res.user.role as UserRole, scope: res.user.scope })
+      login({
+        id: res.user.id, name: res.user.name, role: res.user.role as UserRole,
+        scope: res.user.scope, tenantId: res.user.tenantId,
+        amountPermission: !!res.user.amountPermission,
+        allLocations: !!res.user.allLocations,
+        allowedLocations: res.user.allowedLocations || [],
+        allowedLocationIds: res.user.allowedLocationIds || [],
+        permissions: res.user.permissions || [],
+      })
     }).catch((e) => {
       console.error('登录失败', e)
       setError(e instanceof Error ? e.message : '登录失败')
@@ -93,8 +104,8 @@ export default function LoginPage() {
 
           {tab === 'login' ? (
             <div>
-              <div className="field"><label>账号</label><input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="请输入登录账号" onKeyDown={(e) => e.key === 'Enter' && doLogin()} /></div>
-              <div className="field"><label>密码</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="请输入密码" onKeyDown={(e) => e.key === 'Enter' && doLogin()} /></div>
+              <div className="field"><label>账号</label><input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="请输入登录账号" onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && doLogin()} /></div>
+              <div className="field"><label>密码</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="请输入密码" onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && doLogin()} /></div>
               <button className="btn" onClick={doLogin} disabled={loading}>{loading ? '登录中…' : '登录'}</button>
               {error && <p className="form-msg error">{error}</p>}
               {success && <p className="form-msg success">{success}</p>}

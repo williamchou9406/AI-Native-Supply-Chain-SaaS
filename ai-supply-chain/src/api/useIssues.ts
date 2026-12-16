@@ -22,13 +22,13 @@ interface ApiIssue {
 
 interface ApiSolution { kind: string; title: string; description: string; eta: string }
 
-function normalizeIssue(r: ApiIssue): Issue {
+function normalizeIssue(r: ApiIssue, index: number): Issue {
   const level: Issue['level'] = r.level === 'urgent' ? 'urgent' : 'mid'
   const metrics = Array.isArray(r.metrics) && r.metrics.length > 0
     ? r.metrics.filter((m) => Array.isArray(m) && m.length >= 2)
     : [['指标', '—']]
   return {
-    id: 0,
+    id: index + 1,
     level,
     badge: level === 'urgent' ? '紧急' : '关注',
     title: r.title || '未命名预警',
@@ -54,7 +54,7 @@ export function useIssues() {
     api<ApiIssue[]>('/api/issues?status=open')
       .then(async (rows) => {
         if (!Array.isArray(rows)) throw new Error('预警数据格式异常')
-        const mapped = rows.map(normalizeIssue)
+        const mapped = rows.map((row, index) => normalizeIssue(row, index))
         // 预取每个预警的方案，消除异步空窗导致的渲染崩溃
         await Promise.all(mapped.map(async (issue) => {
           try {

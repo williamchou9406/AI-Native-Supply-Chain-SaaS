@@ -5,6 +5,8 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'apps/api/src/**/*.test.ts'],
     exclude: ['e2e/**', 'node_modules/**', '**/._*', '**/.DS_Store'],
     environment: 'node',
+    env: { DATABASE_URL: 'file:./test.db' },
+    globalSetup: ['./vitest.globalSetup.ts'],
     server: {
       deps: {
         external: ['node:sqlite'],

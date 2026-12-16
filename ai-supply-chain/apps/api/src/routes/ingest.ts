@@ -3,7 +3,24 @@ import multer from 'multer'
 import * as XLSX from 'xlsx'
 import { db } from '../db'
 import { ok, fail } from '../http'
-import { authMiddleware } from '../middleware/auth'
+import { authMiddleware, type AuthUser } from '../middleware/auth'
+import { resolveScope, withinScope } from '../modules/auth/scopeService'
+
+async function resolveTarget(user: AuthUser, location: unknown, sku: unknown) {
+  const scope = await resolveScope(user)
+  const locations = await db.query('SELECT id,name FROM locations WHERE tenant_id=?', [user.tenantId])
+  const loc = locations.find((l) => l.id === location || l.name === location)
+  if (!loc || !withinScope(scope, String(loc.id))) return { error: '录入地点不存在或超出数据权限范围' }
+  const skus = await db.query('SELECT id FROM skus WHERE tenant_id=? AND (id=? OR code=?)',
+    [user.tenantId, String(sku), String(sku)])
+  if (!skus.length) return { error: 'SKU 不存在或不属于当前租户' }
+  return { locationId: String(loc.id), skuId: String(skus[0].id) }
+}
+
+function validQty(value: unknown) {
+  const qty = Number(value)
+  return Number.isFinite(qty) && qty >= 0 && qty <= 1_000_000
+}
 import { audit } from '../modules/audit/auditService'
 
 interface ImportBatch {
@@ -43,6 +60,12 @@ ingestRouter.post('/manual', async (req, res) => {
   const { type, values } = req.body as { type: string; values: Record<string, unknown> }
   if (!TYPE_FIELDS[type]) { fail(res, 400, '未知的录入类型'); return }
   const errors = validateRow(type, values || {})
+  if (type === 'inventory_snapshot' && !validQty(values?.qty)) errors.push('qty 必须为正数且不超过 1000000')
+  let target: Awaited<ReturnType<typeof resolveTarget>> | null = null
+  if (errors.length === 0 && type === 'inventory_snapshot') {
+    target = await resolveTarget(req.user!, values.location, values.sku)
+    if (target.error) errors.push(target.error)
+  }
   const batchId = `IMP-${Date.now()}`
   const batch: ImportBatch & { batchNo: string } = {
     batchId, batchNo: batchId, sourceType: 'manual_form', importedAt: new Date().toISOString(),
@@ -51,9 +74,9 @@ ingestRouter.post('/manual', async (req, res) => {
   }
   await saveBatch(req.user!.tenantId, batch)
 
-  if (errors.length === 0 && type === 'inventory_snapshot') {
+  if (errors.length === 0 && type === 'inventory_snapshot' && target && !target.error) {
     await db.execute(`INSERT INTO snapshots(id,sku_id,location_id,quantity,available,locked,in_transit,source,captured_at,synthetic)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), String(values.sku), String(values.location), Number(values.qty),
+      VALUES(?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), target.skuId, target.locationId, Number(values.qty),
       Number(values.qty), 0, 0, 'manual_form', new Date().toISOString(), 0])
   }
   await audit(req.user!, 'ingest.manual', `${type}/${batchId}`)
@@ -84,13 +107,19 @@ ingestRouter.post('/excel', upload.single('file'), async (req, res) => {
 
   const accepted: Record<string, unknown>[] = []
   const errors: { row: number; field: string; reason: string }[] = []
-  ;(raw.slice(1) as unknown[][]).forEach((cells, idx) => {
+  for (const [idx, cells] of (raw.slice(1) as unknown[][]).entries()) {
     const row: Record<string, unknown> = {}
     cells.forEach((c, i) => { if (headerMap[i]) row[headerMap[i]] = c })
     const errs = validateRow(type, row)
+    if (type === 'inventory_snapshot' && !validQty(row.qty)) errs.push('qty 必须为正数且不超过 1000000')
+    if (errs.length === 0 && type === 'inventory_snapshot') {
+      const target = await resolveTarget(req.user!, row.location, row.sku)
+      if (target.error) errs.push(target.error)
+      else Object.assign(row, { locationId: target.locationId, skuId: target.skuId })
+    }
     if (errs.length === 0) accepted.push({ ...row, synthetic: false })
     else errs.forEach((e) => errors.push({ row: idx + 1, field: '行', reason: e }))
-  })
+  }
 
   const batchId = `IMP-${Date.now()}`
   const batch: ImportBatch & { batchNo: string } = {
@@ -103,7 +132,7 @@ ingestRouter.post('/excel', upload.single('file'), async (req, res) => {
   if (type === 'inventory_snapshot') {
     for (const row of accepted) {
       await db.execute(`INSERT INTO snapshots(id,sku_id,location_id,quantity,available,locked,in_transit,source,captured_at,synthetic)
-        VALUES(?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), String(row.sku), String(row.location), Number(row.qty),
+        VALUES(?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), String(row.skuId), String(row.locationId), Number(row.qty),
         Number(row.qty), 0, 0, 'excel', new Date().toISOString(), 0])
     }
   }

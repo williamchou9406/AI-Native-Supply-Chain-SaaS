@@ -2,8 +2,11 @@ import { Router } from 'express'
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import { ok, fail } from '../http'
+import { rateLimit } from '../middleware/rateLimit'
+import { config } from '../config'
 import { findUserByName, signToken, authMiddleware, type AuthUser } from '../middleware/auth'
 import { db } from '../db'
+import { resolveScope } from '../modules/auth/scopeService'
 
 export const authRouter = Router()
 
@@ -16,9 +19,10 @@ const registerSchema = z.object({
   username: z.string().min(3, '账号至少 3 个字符').max(30, '账号最多 30 个字符').regex(/^[a-zA-Z0-9_]+$/, '账号仅支持字母、数字、下划线'),
   password: z.string().min(8, '密码至少 8 位'),
   name: z.string().min(1, '请输入姓名').max(20),
+  inviteCode: z.string().optional(),
 })
 
-authRouter.post('/login', async (req, res) => {
+authRouter.post('/login', rateLimit('login', config.rateLimit.loginMax, 15 * 60_000), async (req, res) => {
   const parsed = loginSchema.safeParse(req.body)
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
 
@@ -29,13 +33,34 @@ authRouter.post('/login', async (req, res) => {
 
   const authUser: AuthUser = {
     id: user.id, tenantId: user.tenantId, name: user.name, role: user.role, scope: user.scope,
+    amountPermission: user.amountPermission,
   }
-  ok(res, { token: signToken(authUser), user: authUser })
+  const scope = await resolveScope(authUser)
+  ok(res, {
+    token: signToken(authUser),
+    user: {
+      ...authUser,
+      allLocations: scope.allLocations,
+      allowedLocations: scope.locationNames,
+      allowedLocationIds: scope.locationIds,
+      permissions: [
+        'read:scoped',
+        authUser.amountPermission ? 'read:finance' : 'no:finance',
+        authUser.role === '店长' ? 'write:own_store' : 'write:scoped',
+      ].filter((p) => !p.startsWith('no:')),
+    },
+  })
 })
 
-authRouter.post('/register', async (req, res) => {
+authRouter.post('/register', rateLimit('register', config.rateLimit.registerMax, 60 * 60_000), async (req, res) => {
   const parsed = registerSchema.safeParse(req.body)
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
+
+  if (process.env.NODE_ENV === 'production' || config.registrationInviteCode) {
+    if (!config.registrationInviteCode || parsed.data.inviteCode !== config.registrationInviteCode) {
+      fail(res, 403, '注册需要有效的邀请码'); return
+    }
+  }
 
   const { username, password, name } = parsed.data
   const exists = await db.query('SELECT id FROM users WHERE username=?', [username])
@@ -48,12 +73,23 @@ authRouter.post('/register', async (req, res) => {
   // 注册用户一律为普通用户（店长），不能自助注册管理员
   await db.execute(
     'INSERT INTO users(id,tenant_id,username,name,role,scope,password,created_at) VALUES(?,?,?,?,?,?,?,?)',
-    [crypto.randomUUID(), tenantId, username, name, '店长', '本店数据范围 · 只读分析 + 本店调货申请',
+    [crypto.randomUUID(), tenantId, username, name, '店长', '待管理员分配 · 暂无可见数据范围',
       bcrypt.hashSync(password, 10), new Date().toISOString()],
   )
   ok(res, { username, name, role: '店长' })
 })
 
-authRouter.get('/me', authMiddleware, (req, res) => {
-  ok(res, req.user)
+authRouter.get('/me', authMiddleware, async (req, res) => {
+  const scope = await resolveScope(req.user!)
+  ok(res, {
+    ...req.user!,
+    allLocations: scope.allLocations,
+    allowedLocations: scope.locationNames,
+    allowedLocationIds: scope.locationIds,
+    permissions: [
+      'read:scoped',
+      req.user!.amountPermission ? 'read:finance' : 'no:finance',
+      req.user!.role === '店长' ? 'write:own_store' : 'write:scoped',
+    ].filter((p) => !p.startsWith('no:')),
+  })
 })

@@ -1,0 +1,59 @@
+import { db } from '../../db'
+import type { AuthUser } from '../../middleware/auth'
+
+export interface ScopeInfo {
+  allLocations: boolean
+  locationIds: string[]
+  locationNames: string[]
+}
+
+interface LocationRow { id: string; name: string; type: string }
+
+function pick(rows: LocationRow[]): ScopeInfo {
+  return {
+    allLocations: false,
+    locationIds: rows.map((r) => r.id),
+    locationNames: rows.map((r) => r.name),
+  }
+}
+
+function all(rows: LocationRow[]): ScopeInfo {
+  return { allLocations: true, locationIds: rows.map((r) => r.id), locationNames: rows.map((r) => r.name) }
+}
+
+/** 将自由文本 scope 解析为可机读的数据边界；所有业务展示与执行都必须经此收口。 */
+export async function resolveScope(user: AuthUser): Promise<ScopeInfo> {
+  const rows = await db.query<LocationRow>('SELECT id,name,type FROM locations WHERE tenant_id=?', [user.tenantId])
+  const scope = user.scope || ''
+
+  if (user.role === '系统管理员' || user.role === '供应链计划' || /全租户|全市/.test(scope)) return all(rows)
+
+  if (user.role === '城市经理') {
+    const city = scope.match(/([\u4e00-\u9fa5]{2})市|本城/)
+    const matched = rows.filter((r) => (city && city[1] ? r.name.includes(city[1]) : /杭州|宁波|前置仓|仓/.test(r.name)))
+    return pick(matched.length ? matched : rows)
+  }
+
+  const normalize = (value: string) => value.replace(/\s+/g, '')
+
+  if (user.role === '仓库主管') {
+    const named = normalize(scope.split('·')[0].trim())
+    const matched = rows.filter((r) => named && normalize(r.name).includes(named) && r.type !== 'store')
+    return pick(matched)
+  }
+
+  // 店长：仅本店；未明确分配店名时返回空边界，绝不默认落到任意门店。
+  const named = normalize(scope.split('·')[0].replace('本店数据范围', '').trim())
+  const matched = rows.filter((r) => named && normalize(r.name).includes(named))
+  return pick(matched)
+}
+
+export function withinScope(scope: ScopeInfo, locationId?: string | null): boolean {
+  if (!locationId) return false
+  return scope.allLocations || scope.locationIds.includes(String(locationId))
+}
+
+export function inClause(values: string[]): { sql: string; params: string[] } {
+  if (!values.length) return { sql: ' AND 1=0', params: [] }
+  return { sql: ` AND location_id IN (${values.map(() => '?').join(',')})`, params: values }
+}

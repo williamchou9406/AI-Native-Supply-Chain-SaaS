@@ -5,13 +5,34 @@ import { fileURLToPath } from 'node:url'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 dotenv.config({ path: path.resolve(__dirname, '../../../.env') })
 
+const isProduction = process.env.NODE_ENV === 'production'
+const jwtSecret = process.env.JWT_SECRET || (isProduction ? '' : 'dev-secret-change-in-production')
+if (!jwtSecret || jwtSecret.length < 24) {
+  throw new Error('JWT_SECRET 缺失或过短：生产环境必须配置至少 24 字符的随机密钥')
+}
+
 export const config = {
   dbDriver: (process.env.DB_DRIVER || 'sqlite') as 'sqlite' | 'postgres',
   databaseUrl: process.env.DATABASE_URL || 'file:./dev.db',
-  jwtSecret: process.env.JWT_SECRET || 'dev-secret-change-in-production',
+  jwtSecret,
   aiMode: (process.env.AI_MODE || 'mock') as 'mock' | 'real',
   aiEndpoint: process.env.AI_ENDPOINT || '',
   aiApiKey: process.env.AI_API_KEY || '',
   apiPort: Number(process.env.API_PORT || 3001),
+  rateLimit: {
+    globalMax: Number(process.env.RATE_LIMIT_GLOBAL_MAX || 300),
+    loginMax: Number(process.env.RATE_LIMIT_LOGIN_MAX || 10),
+    registerMax: Number(process.env.RATE_LIMIT_REGISTER_MAX || 5),
+    agentMax: Number(process.env.RATE_LIMIT_AGENT_MAX || 60),
+    aiMax: Number(process.env.RATE_LIMIT_AI_MAX || 30),
+  },
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+  registrationInviteCode: process.env.REGISTRATION_INVITE_CODE || '',
+  agentEnabled: (process.env.AGENT_ENABLED || 'true') !== 'false',
+  agentTimezone: process.env.AGENT_TIMEZONE || 'Asia/Shanghai',
+  agentConfirmationTtlMinutes: Number(process.env.AGENT_CONFIRMATION_TTL || 15),
+  agentMaxTools: Number(process.env.AGENT_MAX_TOOLS || 3),
+  agentMemoryCron: process.env.AGENT_MEMORY_CRON || '0 0 * * *',
+  agentScanCron: process.env.AGENT_SCAN_CRON || '30 1 * * *',
+  schedulerEnabled: (process.env.SCHEDULER_ENABLED || 'true') !== 'false',
 }

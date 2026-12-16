@@ -11,6 +11,13 @@ export async function seed() {
     const msg = e instanceof Error ? e.message : String(e)
     if (!msg.includes('duplicate column') && !msg.includes('already exists')) console.error('迁移 username 列异常', msg)
   }
+  try {
+    await db.execute('ALTER TABLE users ADD COLUMN amount_permission INTEGER NOT NULL DEFAULT 0')
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    if (!msg.includes('duplicate column') && !msg.includes('already exists')) console.error('迁移 amount_permission 列异常', msg)
+  }
+  await seedFinanceFacts()
 
   const existing = await db.query('SELECT id FROM tenants LIMIT 1')
   if (existing.length === 0) {
@@ -26,8 +33,8 @@ async function ensureAccounts() {
   const tenantRows = await db.query('SELECT id FROM tenants LIMIT 1')
   const tenantId = tenantRows[0].id as string
   const accounts = [
-    ['admin', '系统管理员', '系统管理员', '全租户 · 连接器 / 映射 / 权限 / 审计', 'Admin@123456'],
-    ['user', '普通用户', '店长', '本店数据范围 · 只读分析 + 本店调货申请', 'User@123456'],
+    ['admin', '系统管理员', '系统管理员', '全租户 · 连接器 / 映射 / 权限 / 审计', process.env.SEED_ADMIN_PASSWORD || 'Admin@123456'],
+    ['user', '普通用户', '店长', '杭州龙翔桥店 · 只读分析 + 本店调货申请', process.env.SEED_USER_PASSWORD || 'User@123456'],
   ]
   for (const [username, name, role, scope, pwd] of accounts) {
     const exists = await db.query('SELECT id FROM users WHERE username=?', [username])
@@ -36,7 +43,7 @@ async function ensureAccounts() {
         [id(), tenantId, username, name, role, scope, bcrypt.default.hashSync(pwd, 10), new Date().toISOString()])
     }
   }
-  console.log('账号已就绪：admin / Admin@123456，user / User@123456')
+  console.log('演示账号已就绪：admin、user（密码由环境变量或演示默认值设置）')
 }
 
 async function seedFullDatabase() {
@@ -150,7 +157,30 @@ async function seedFullDatabase() {
   }
 
   await ensureAccounts()
+  await db.execute("UPDATE users SET amount_permission=1 WHERE role IN ('城市经理','供应链计划','系统管理员')")
   console.log(`Seed 完成：租户 ${tenantId}，${users.length} 用户，${locations.length} 场地，${skus.length} SKU，${issues.length} 预警，${shipments.length} 运单`)
+}
+
+async function seedFinanceFacts() {
+  const rows = await db.query('SELECT id FROM sales_facts LIMIT 1')
+  if (rows.length > 0) return
+  const tenants = await db.query('SELECT id FROM tenants LIMIT 1')
+  const locations = await db.query('SELECT id FROM locations LIMIT 3')
+  const skus = await db.query('SELECT id FROM skus LIMIT 3')
+  if (!tenants.length || !locations.length || !skus.length) return
+  const tenantId = tenants[0].id as string
+  const base = Date.now()
+  const day = 24 * 60 * 60 * 1000
+  for (let i = 0; i < 30; i++) {
+    for (const [li, loc] of locations.entries()) {
+      for (const [si, sku] of skus.entries()) {
+        const quantity = 18 + ((i * 7 + li * 11 + si * 5) % 40)
+        const amount = Math.round(quantity * (28 + si * 12 + li * 3))
+        await db.execute(`INSERT INTO sales_facts(id,tenant_id,location_id,sku_id,occurred_at,quantity,amount,synthetic)
+          VALUES(?,?,?,?,?,?,?,?)`, [id(), tenantId, loc.id, sku.id, new Date(base - i * day).toISOString(), quantity, amount, 1])
+      }
+    }
+  }
 }
 
 if (process.argv[1]?.includes('seed')) {

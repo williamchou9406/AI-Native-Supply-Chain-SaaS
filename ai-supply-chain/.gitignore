@@ -11,6 +11,12 @@ node_modules
 dist
 dist-ssr
 *.local
+*.tsbuildinfo
+
+# Test artifacts
+test-results
+playwright-report
+e2e/screenshots
 
 # Editor directories and files
 .vscode/*

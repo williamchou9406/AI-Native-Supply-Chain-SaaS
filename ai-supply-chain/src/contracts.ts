@@ -4,6 +4,8 @@
  * 后续阶段的 API 将按此契约实现，第一批数据源为表单/Excel 导入。
  */
 
+import type { AgentTaskCard } from './types'
+
 export interface ApiEnvelope<T> {
   code: number
   message: string
@@ -101,4 +103,23 @@ export interface AuditRecord {
   target: string
   occurredAt: string
   tenantId: string
+}
+
+export interface AgentTurnResponse {
+  sessionId: string
+  answer: string
+  toolCalls: { id: string; name: string; risk: string; argsSummary: string; status: string; result?: string }[]
+  plans: {
+    planId: string; scenario: string; status: string
+    items: { id: string; title: string; action: string; risk: string; status: string; progress: number; result?: string }[]
+  }[]
+  pendingConfirmation?: { id: string; title: string; message: string; argsSummary: string }
+  uiActions: string[]
+  humanState: 'idle' | 'listening' | 'thinking' | 'speaking' | 'executing' | 'error'
+  source: string
+  ruleVersion: string
+  assumptions: string[]
+  reasoning?: string[]
+  taskCards?: AgentTaskCard[]
+  synthetic: boolean
 }

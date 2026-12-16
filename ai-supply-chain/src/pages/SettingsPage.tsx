@@ -1,6 +1,10 @@
 import Win, { SectionHead } from '../components/Win'
 import Toggle from '../components/common/Toggle'
 import DataIngestPanel from '../features/ingest/DataIngestPanel'
+import { useAgentStore } from '../store/agent'
+import { useAvatarStore } from '../store/avatar'
+import type { AvatarConfig } from '../types'
+import { AvatarCanvas } from '../features/avatar/AvatarCanvas'
 
 const connectors: [string, string, string, boolean][] = [
   ['支','支付宝 POS','销售明细 / 退货（只读）',true],
@@ -11,12 +15,61 @@ const connectors: [string, string, string, boolean][] = [
   ['+','新增连接器','MCP / API 向导',false],
 ]
 
+const personas: { id: NonNullable<AvatarConfig['persona']>; label: string; desc: string }[] = [
+  { id: 'professional', label: '专业稳重', desc: '简洁、克制，适合正式汇报' },
+  { id: 'warm', label: '温暖亲切', desc: '像同事一样陪你一件件处理' },
+  { id: 'playful', label: '俏皮轻快', desc: '带点小调侃，轻松开工' },
+  { id: 'witty', label: '机智幽默', desc: '金句式播报，重点突出' },
+]
+
 export default function SettingsPage() {
+  const setConfigOpen = useAgentStore((s) => s.setConfigOpen)
+  const refreshGreeting = useAgentStore((s) => s.refreshGreeting)
+  const config = useAvatarStore((s) => s.config)
+  const setConfig = useAvatarStore((s) => s.setConfig)
+  const saveAvatar = useAvatarStore((s) => s.save)
+  const humanState = useAgentStore((s) => s.humanState)
+
   return (
+
     <>
       <SectionHead kicker="Settings · 系统设置" title={<>按你的方式<span className="grad">定义一切</span></>} desc="自定义页面、虚拟网址、OSS 跳转、第三方系统对接与页面展示" />
       <Win url="app.supply-ai.cn / settings">
         <div style={{ padding: 22 }}>
+          <div className="card agent-settings-entry">
+            <div className="agent-settings-preview"><AvatarCanvas config={config} state={humanState} height={72} /></div>
+            <div className="agent-settings-copy">
+              <h3>数字人助理 · {config.name}</h3>
+              <p>重新编辑形象、名字、主色、配饰与语音偏好。设置会同步到全局悬浮入口。</p>
+              <div className="agent-settings-meta">
+                <span>预设：{config.presetId}</span>
+                <span>资产：{config.assetType.toUpperCase()}</span>
+                <span>配饰：{config.accessory}</span>
+                <span>语音：{config.voiceEnabled ? '开启' : '关闭'}</span>
+                <span>风格：{personas.find((p) => p.id === config.persona)?.label || '俏皮轻快'}</span>
+              </div>
+            </div>
+            <button className="btn primary" onClick={() => setConfigOpen(true)}>编辑数字人</button>
+          </div>
+
+          <div className="card agent-persona-card">
+            <h3><span className="tag ai-bg">✦</span>Agent 对话风格</h3>
+            <p>决定登录问候、任务卡说明与执行回执的语气。切换后下次登录即可感受到变化。</p>
+            <div className="persona-row">
+              {personas.map((persona) => (
+                <button
+                  key={persona.id}
+                  type="button"
+                  className={`persona-chip ${(config.persona || 'playful') === persona.id ? 'active' : ''}`}
+                  onClick={() => { setConfig({ ...config, persona: persona.id }); saveAvatar(); refreshGreeting() }}
+                >
+                  <b>{persona.label}</b>
+                  <small>{persona.desc}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid-2">
             <div className="card">
               <h3><span className="tag ren-bg">▤</span>自定义页面</h3>

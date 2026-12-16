@@ -58,4 +58,75 @@ export interface Shipment {
   note: string
 }
 
-export type ScreenId = 'login' | 'home' | 'plan' | 'ren' | 'chang' | 'huo' | 'logi' | 'settings'
+export type ScreenId = 'login' | 'home' | 'plan' | 'ren' | 'chang' | 'huo' | 'logi' | 'settings' | 'expiry' | 'insights' | 'ops'
+
+export type HumanState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'executing' | 'error'
+
+export interface AvatarConfig {
+  name: string
+  presetId: string
+  assetType: 'glb' | 'vrm'
+  primaryColor: string
+  accentColor: string
+  hairColor: string
+  outfitColor: string
+  accessory: 'badge' | 'glowRing' | 'headset' | 'none'
+  expressionSet: string[]
+  voiceEnabled: boolean
+  persona: 'professional' | 'warm' | 'playful' | 'witty'
+}
+
+export type TaskCardPriority = 'urgent' | 'high' | 'mid' | 'low'
+export type TaskCardKind = 'issue' | 'task' | 'expiry' | 'finance' | 'memory' | 'inspection'
+export type TaskCardStatus = 'pending' | 'running' | 'awaiting_confirm' | 'done' | 'failed'
+
+/** 主动型 Agent 的任务卡：登录后按优先级呈现，点击即触发执行。 */
+export interface AgentTaskCard {
+  id: string
+  kind: TaskCardKind
+  priority: TaskCardPriority
+  priorityLabel: string
+  title: string
+  summary: string
+  suggestion: string
+  impact?: string
+  locationId?: string
+  locationName?: string
+  source: string
+  prompt: string
+  status: TaskCardStatus
+}
+
+export interface AgentMessage {
+  id: string
+  from: 'me' | 'ai'
+  text: string
+  source?: string
+  reasoning?: string[]
+  toolCalls?: { id: string; name: string; risk: string; argsSummary: string; status: string; result?: string }[]
+  plans?: PlanView[]
+  confirmation?: { id: string; title: string; message: string; argsSummary: string }
+  taskCards?: AgentTaskCard[]
+}
+
+export interface InsightCard {
+  id: string
+  kind: 'risk' | 'expiry' | 'stock' | 'logistics' | 'finance' | 'demand' | 'coverage'
+  title: string
+  signal: string
+  prediction: string
+  suggestion: string
+  confidence: number
+  priority: 'urgent' | 'high' | 'mid' | 'low'
+  locationId: string
+  locationName: string
+  prompt: string
+  synthetic: boolean
+}
+
+export interface PlanView {
+  planId: string
+  scenario: string
+  status: string
+  items: { id: string; title: string; action: string; risk: string; status: string; progress: number; result?: string }[]
+}

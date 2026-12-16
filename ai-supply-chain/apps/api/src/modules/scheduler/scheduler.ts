@@ -1,0 +1,91 @@
+import { config } from '../../config'
+import { db } from '../../db'
+import { extractMemories } from '../memory/memoryExtractionService'
+import { promoteMemories } from '../memory/memoryPromotionService'
+import { buildFullScan, saveReport } from '../analytics/reportService'
+import type { AuthUser } from '../../middleware/auth'
+
+interface Job { name: string; cron: string; run: () => Promise<number> }
+
+const jobs: Job[] = [
+  { name: 'memory', cron: config.agentMemoryCron, run: async () => (await extractMemories()) + (await promoteMemories()) },
+  { name: 'fullScan', cron: config.agentScanCron, run: async () => {
+    const tenant = await db.query('SELECT id FROM tenants LIMIT 1')
+    const user = await db.query('SELECT id,tenant_id,name,role,scope,amount_permission FROM users WHERE role=? LIMIT 1', ['系统管理员'])
+    if (!tenant.length || !user.length) return 0
+    const actor: AuthUser = {
+      id: String(user[0].id), tenantId: String(user[0].tenant_id), name: String(user[0].name),
+      role: String(user[0].role), scope: String(user[0].scope), amountPermission: Number(user[0].amount_permission) === 1,
+    }
+    const report = await buildFullScan(actor)
+    await saveReport(actor, 'fullScan', report as unknown as Record<string, unknown>)
+    return 1
+  } },
+]
+
+function fieldMatches(expression: string, value: number) {
+  return expression.split(',').some((part) => {
+    const [range, stepText] = part.split('/')
+    const step = stepText ? Number(stepText) : 1
+    if (!Number.isFinite(step) || step <= 0) return false
+    if (range === '*') return value % step === 0
+    const [startText, endText] = range.split('-')
+    const start = Number(startText)
+    const end = endText === undefined ? start : Number(endText)
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return false
+    return value >= start && value <= end && (value - start) % step === 0
+  })
+}
+
+export function matches(cron: string, date: Date) {
+  const fields = cron.trim().split(/\s+/)
+  if (fields.length < 5) return false
+  return fieldMatches(fields[0], date.getMinutes())
+    && fieldMatches(fields[1], date.getHours())
+    && fieldMatches(fields[2], date.getDate())
+    && fieldMatches(fields[3], date.getMonth() + 1)
+    && fieldMatches(fields[4], date.getDay())
+}
+
+const lastRun = new Map<string, string>()
+
+async function runJob(job: Job) {
+  const startedAt = new Date().toISOString()
+  const runId = crypto.randomUUID()
+  await db.execute('INSERT INTO scheduled_job_runs(id,job_name,status,processed,started_at) VALUES(?,?,?,?,?)',
+    [runId, job.name, 'running', 0, startedAt])
+  try {
+    const processed = await job.run()
+    await db.execute('UPDATE scheduled_job_runs SET status=?,processed=?,finished_at=? WHERE id=?', ['done', processed, new Date().toISOString(), runId])
+    return processed
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error(`任务 ${job.name} 执行失败`, message)
+    await db.execute('UPDATE scheduled_job_runs SET status=?,error=?,finished_at=? WHERE id=?', ['failed', message, new Date().toISOString(), runId])
+    return 0
+  }
+}
+
+export function startScheduler() {
+  if (!config.schedulerEnabled) return
+  setInterval(() => {
+    const now = new Date()
+    const key = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}-${now.getHours()}-${now.getMinutes()}`
+    for (const job of jobs) {
+      if (matches(job.cron, now) && lastRun.get(job.name) !== key) {
+        lastRun.set(job.name, key)
+        void runJob(job)
+      }
+    }
+  }, 30000)
+}
+
+export async function triggerJob(name: string) {
+  const job = jobs.find((j) => j.name === name)
+  if (!job) return null
+  return runJob(job)
+}
+
+export async function listJobRuns() {
+  return db.query('SELECT * FROM scheduled_job_runs ORDER BY started_at DESC LIMIT 20')
+}
