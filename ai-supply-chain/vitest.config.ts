@@ -1,0 +1,14 @@
+import { defineConfig } from 'vitest/config'
+
+export default defineConfig({
+  test: {
+    include: ['src/**/*.test.ts', 'src/**/*.test.tsx', 'apps/api/src/**/*.test.ts'],
+    exclude: ['e2e/**', 'node_modules/**', '**/._*', '**/.DS_Store'],
+    environment: 'node',
+    server: {
+      deps: {
+        external: ['node:sqlite'],
+      },
+    },
+  },
+})

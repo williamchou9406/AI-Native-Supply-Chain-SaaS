@@ -1,0 +1,159 @@
+import { db } from './db'
+
+function id() { return crypto.randomUUID() }
+
+export async function seed() {
+  // 迁移：为旧库补 username 列（CREATE TABLE IF NOT EXISTS 不会改已有表）
+  try {
+    await db.execute('ALTER TABLE users ADD COLUMN username TEXT')
+  } catch (e) {
+    // 列已存在时忽略
+    const msg = e instanceof Error ? e.message : String(e)
+    if (!msg.includes('duplicate column') && !msg.includes('already exists')) console.error('迁移 username 列异常', msg)
+  }
+
+  const existing = await db.query('SELECT id FROM tenants LIMIT 1')
+  if (existing.length === 0) {
+    await seedFullDatabase()
+  } else {
+    // 幂等补齐演示账号（老库也能拿到 admin/user）
+    await ensureAccounts()
+  }
+}
+
+async function ensureAccounts() {
+  const bcrypt = await import('bcryptjs')
+  const tenantRows = await db.query('SELECT id FROM tenants LIMIT 1')
+  const tenantId = tenantRows[0].id as string
+  const accounts = [
+    ['admin', '系统管理员', '系统管理员', '全租户 · 连接器 / 映射 / 权限 / 审计', 'Admin@123456'],
+    ['user', '普通用户', '店长', '本店数据范围 · 只读分析 + 本店调货申请', 'User@123456'],
+  ]
+  for (const [username, name, role, scope, pwd] of accounts) {
+    const exists = await db.query('SELECT id FROM users WHERE username=?', [username])
+    if (exists.length === 0) {
+      await db.execute('INSERT INTO users(id,tenant_id,username,name,role,scope,password,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        [id(), tenantId, username, name, role, scope, bcrypt.default.hashSync(pwd, 10), new Date().toISOString()])
+    }
+  }
+  console.log('账号已就绪：admin / Admin@123456，user / User@123456')
+}
+
+async function seedFullDatabase() {
+  const tenantId = id()
+  await db.execute('INSERT INTO tenants(id,name,created_at) VALUES(?,?,?)', [tenantId, 'AI Native 供应链演示租户', new Date().toISOString()])
+
+  const users = [
+    ['manager_li', '店长', '李伟', '杭州龙翔桥店 · 本店全量 + 相邻店库存摘要', 'demo1234'],
+    ['city_zhang', '城市经理', '张敏', '本城 6 店 + 前置仓 + 区域仓 · 跨店直批', 'demo1234'],
+    ['planner_wang', '供应链计划', '王芳', '全市库存 + 在途 + 供应商可供', 'demo1234'],
+    ['warehouse_chen', '仓库主管', '陈刚', '杭州仓 A · 库位 / 批次 / 月台', 'demo1234'],
+  ]
+  const bcrypt = await import('bcryptjs')
+  for (const [username, role, name, scope, pwd] of users) {
+    await db.execute('INSERT INTO users(id,tenant_id,username,name,role,scope,password,created_at) VALUES(?,?,?,?,?,?,?,?)',
+      [id(), tenantId, username, name, role, scope, bcrypt.default.hashSync(pwd, 10), new Date().toISOString()])
+  }
+
+  const locations = [
+    ['杭州龙翔桥店', 'store'], ['宁波鼓楼店', 'store'], ['深圳南山店', 'store'],
+    ['杭州仓A', 'warehouse'], ['华东仓', 'warehouse'], ['前置仓·城东', 'front'],
+  ]
+  const locIds: Record<string, string> = {}
+  for (const [name, type] of locations) {
+    const lid = id()
+    locIds[name] = lid
+    await db.execute('INSERT INTO locations(id,tenant_id,name,type) VALUES(?,?,?,?)', [lid, tenantId, name, type])
+  }
+
+  const skus = [
+    ['SKU-88213', '常温乳品'], ['SKU-77120', '冷藏奶酪'], ['SKU-66301', '冷冻牛肉'],
+    ['SKU-55190', '短保面包'], ['SKU-88301', '替代品乳品'],
+  ]
+  const skuIds: Record<string, string> = {}
+  for (const [code, name] of skus) {
+    const sid = id()
+    skuIds[code] = sid
+    await db.execute('INSERT INTO skus(id,tenant_id,code,name,unit) VALUES(?,?,?,?,?)', [sid, tenantId, code, name, '件'])
+  }
+
+  const snapshots = [
+    ['SKU-88213', '杭州龙翔桥店', 46, 46, 0, 0],
+    ['SKU-77120', '杭州仓A', 128, 128, 0, 0],
+    ['SKU-55190', '杭州龙翔桥店', 18, 18, 0, 0],
+    ['SKU-66301', '杭州仓A', 82, 82, 0, 0],
+  ]
+  for (const [code, loc, qty, avail, locked, transit] of snapshots) {
+    await db.execute(`INSERT INTO snapshots(id,sku_id,location_id,quantity,available,locked,in_transit,source,captured_at,synthetic)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`, [id(), skuIds[code], locIds[loc], qty, avail, locked, transit, 'mock-fixture', new Date().toISOString(), 1])
+  }
+
+  const issues = [
+    {
+      level: 'urgent', title: 'A 店乳品 4.2 小时后售罄', loc: '杭州龙翔桥店', sku: 'SKU-88213',
+      desc: 'SKU-88213 消耗速率较平峰 +320%，预计 4.2 小时后售罄。',
+      cause: '大促流量 +320%；补货单因承运商延误未到仓，安全库存水位未随 L4 上调。',
+      confidence: 0.94,
+      metrics: [['当前库存', '46 件'], ['预计售罄', '4.2 小时后'], ['缺口', '210 件']],
+      solutions: [
+        ['recommended', '就近仓调拨 200 件', '华东仓 → A 店，时效与成本最优', '2.5h 到店', [{ skuId: 'SKU-88213', amount: 200, from: '华东仓', to: '杭州龙翔桥店' }]],
+        ['alternative', '相邻店支援 60 件', '宁波鼓楼店可调出', '1.8h 最快', [{ skuId: 'SKU-88213', amount: 60, from: '宁波鼓楼店', to: '杭州龙翔桥店' }]],
+        ['alternative', '替代品上架', 'SKU-88301 同类乳品', '立即可执行', [{ skuId: 'SKU-88301', amount: 100, from: '杭州仓A', to: '杭州龙翔桥店' }]],
+      ],
+    },
+    {
+      level: 'urgent', title: 'B 仓冷链温控超限 2.1℃', loc: '杭州仓A', sku: 'SKU-77120',
+      desc: '冷藏区连续 30 分钟高于设定温度，涉及 SKU-77120 共 128 件。',
+      cause: '冷库门频繁开启 + 制冷机组效率下降，已触发冷链告警。',
+      confidence: 0.91,
+      metrics: [['当前温度', '8.2℃'], ['设定上限', '6.1℃'], ['持续', '30 分钟']],
+      solutions: [
+        ['recommended', '隔离待审', '该批次立即隔离，不作为可售', '立即', []],
+        ['alternative', '就近转仓', '转至 C 仓冷藏区', '40 分钟', []],
+      ],
+    },
+    {
+      level: 'mid', title: '元旦礼盒备货缺口 18%', loc: '深圳南山店', sku: null,
+      desc: '元旦礼盒在 6 家门店的平均备货缺口 18%，其中 2 家高于 25%。',
+      cause: '去年元旦同期销量 +180%，今年关键 SKU 安全库存按平峰设定。',
+      confidence: 0.87,
+      metrics: [['平均缺口', '18%'], ['高风险门店', '2 家'], ['建议追加', '1,200 件']],
+      solutions: [
+        ['recommended', '按等级上调', '礼盒安全库存 ×2.0', '需确认', []],
+        ['alternative', '分批补货', '每 4 小时滚动补货', '降低积压', []],
+      ],
+    },
+  ]
+
+  for (const issue of issues) {
+    const issueId = id()
+    await db.execute(`INSERT INTO issues(id,tenant_id,location_id,sku_id,level,title,description,root_cause,confidence,metrics,rule_version,detected_at,status)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, [issueId, tenantId, locIds[issue.loc], issue.sku ? skuIds[issue.sku] : null,
+      issue.level, issue.title, issue.desc, issue.cause, issue.confidence, JSON.stringify(issue.metrics), 'v2.3', new Date().toISOString(), 'open'])
+    for (const sol of issue.solutions) {
+      await db.execute(`INSERT INTO solutions(id,issue_id,kind,title,description,eta,quantities,synthetic) VALUES(?,?,?,?,?,?,?,?)`,
+        [id(), issueId, sol[0], sol[1], sol[2], sol[3], JSON.stringify(sol[4]), 1])
+    }
+  }
+
+  const shipments = [
+    ['TR-2401', '华东仓', '杭州龙翔桥店', 'SKU-88213 乳品', 200, 62, '2.5h', '在途', null],
+    ['TR-2388', '宁波鼓楼店', '杭州龙翔桥店', 'SKU-88213 乳品', 60, 88, '1.8h', '即将到店', null],
+    ['TR-7712', '供应商', '华东仓B区', '冷链商品', 128, 45, '—', '温控超限', 8.2],
+  ]
+  for (const s of shipments) {
+    await db.execute(`INSERT INTO shipments(id,tenant_id,code,from_loc,to_loc,sku,quantity,progress,eta,status,temperature,checkpoints,synthetic)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, [id(), tenantId, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], JSON.stringify([
+      { label: '调拨确认', time: '14:07', state: 'done' }, { label: '出库', time: '14:20', state: 'done' },
+      { label: '承运', time: '14:35', state: 'active' }, { label: '到店', time: s[6], state: 'pending' },
+    ]), 1])
+  }
+
+  await ensureAccounts()
+  console.log(`Seed 完成：租户 ${tenantId}，${users.length} 用户，${locations.length} 场地，${skus.length} SKU，${issues.length} 预警，${shipments.length} 运单`)
+}
+
+if (process.argv[1]?.includes('seed')) {
+  await db.init()
+  await seed()
+}

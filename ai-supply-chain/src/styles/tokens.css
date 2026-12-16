@@ -1,0 +1,44 @@
+:root {
+  --font: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', Arial, sans-serif;
+  --radius: 22px;
+  --radius-s: 14px;
+  --ease: cubic-bezier(.22,1,.36,1);
+}
+
+html[data-theme='light'] {
+  --bg: #f5f5f7; --bg2: #ebebf0; --stage: #ffffff;
+  --text: #1d1d1f; --text2: #6e6e73; --text3: #a1a1a6;
+  --surface: rgba(255,255,255,.72); --surface-solid: #ffffff;
+  --line: rgba(0,0,0,.08); --line2: rgba(0,0,0,.05);
+  --shadow: 0 18px 60px rgba(0,0,0,.10), 0 2px 8px rgba(0,0,0,.05);
+  --chip: rgba(0,0,0,.04);
+  --accent: #5b5bf6; --accent2: #8a5cf6; --accent-soft: rgba(91,91,246,.12);
+  --good: #1a9e63; --warn: #e0a106; --bad: #e5484d;
+  --accent-rgb: 91,91,246; --accent2-rgb: 138,92,246; --soft-rgb: 91,91,246;
+  --good-rgb: 26,158,99; --warn-rgb: 224,161,6; --bad-rgb: 229,72,77;
+  --surface-rgb: 255,255,255; --solid-rgb: 255,255,255; --line-rgb: 0,0,0;
+  --chip-rgb: 0,0,0; --bg-rgb: 245,245,247; --text-rgb: 29,29,31;
+  --text2-rgb: 110,110,115; --text3-rgb: 161,161,166;
+}
+
+html[data-theme='dark'] {
+  --bg: #000000; --bg2: #0a0a0c; --stage: #0d0d10;
+  --text: #f5f5f7; --text2: #a1a1a6; --text3: #6e6e73;
+  --surface: rgba(28,28,32,.72); --surface-solid: #16161a;
+  --line: rgba(255,255,255,.12); --line2: rgba(255,255,255,.07);
+  --shadow: 0 24px 70px rgba(0,0,0,.6), 0 2px 10px rgba(0,0,0,.5);
+  --chip: rgba(255,255,255,.07);
+  --accent: #7d7dff; --accent2: #b06cff; --accent-soft: rgba(125,125,255,.16);
+  --good: #30d158; --warn: #ffd60a; --bad: #ff453a;
+  --accent-rgb: 125,125,255; --accent2-rgb: 176,108,255; --soft-rgb: 125,125,255;
+  --good-rgb: 48,209,88; --warn-rgb: 255,214,10; --bad-rgb: 255,69,58;
+  --surface-rgb: 28,28,32; --solid-rgb: 22,22,26; --line-rgb: 255,255,255;
+  --chip-rgb: 255,255,255; --bg-rgb: 0,0,0; --text-rgb: 245,245,247;
+  --text2-rgb: 161,161,166; --text3-rgb: 110,110,115;
+}
+
+html[data-palette='classic'] { --ren: #5b5bf6; --chang: #0a9d9c; --huo: #f5703a; --ren-rgb: 91,91,246; --chang-rgb: 10,157,156; --huo-rgb: 245,112,58; }
+html[data-palette='soft'] { --ren: #7d8cff; --chang: #63c7a6; --huo: #ff9f7a; --ren-rgb: 125,140,255; --chang-rgb: 99,199,166; --huo-rgb: 255,159,122; }
+html[data-palette='contrast'] { --ren: #2f4bff; --chang: #00a878; --huo: #ff5a1f; --ren-rgb: 47,75,255; --chang-rgb: 0,168,120; --huo-rgb: 255,90,31; }
+html[data-palette='accessible'] { --ren: #4c6fff; --chang: #7a3fff; --huo: #a8760b; --ren-rgb: 76,111,255; --chang-rgb: 122,63,255; --huo-rgb: 168,118,11; }
+html[data-theme='dark'][data-palette='classic'] { --ren: #8a8aff; --chang: #3fd1cf; --huo: #ff9a6b; --ren-rgb: 138,138,255; --chang-rgb: 63,209,207; --huo-rgb: 255,154,107; }

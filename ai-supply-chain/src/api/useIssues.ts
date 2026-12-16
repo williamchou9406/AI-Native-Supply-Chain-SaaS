@@ -1,0 +1,94 @@
+import { useEffect, useState } from 'react'
+import { api } from './client'
+import { issues as mockIssues } from '../mock/issues'
+import type { Issue } from '../types'
+
+const USE_API = import.meta.env.VITE_DATA_MODE === 'api'
+
+interface ApiIssue {
+  id: string
+  level: string
+  title: string
+  description: string
+  metrics: string[][]
+  rootCause: string
+  confidence: number
+  detectedAt: string
+  status: string
+  ruleVersion: string
+  locationId: string
+  skuId: string | null
+}
+
+interface ApiSolution { kind: string; title: string; description: string; eta: string }
+
+function normalizeIssue(r: ApiIssue): Issue {
+  const level: Issue['level'] = r.level === 'urgent' ? 'urgent' : 'mid'
+  const metrics = Array.isArray(r.metrics) && r.metrics.length > 0
+    ? r.metrics.filter((m) => Array.isArray(m) && m.length >= 2)
+    : [['指标', '—']]
+  return {
+    id: 0,
+    level,
+    badge: level === 'urgent' ? '紧急' : '关注',
+    title: r.title || '未命名预警',
+    meta: `${r.locationId || '未知位置'} · ${r.skuId || '多 SKU'}`,
+    time: `${String(r.detectedAt || '').slice(11, 16)} 发现`,
+    diag: r.description || '',
+    metrics: metrics as [string, string][],
+    cause: r.rootCause || '',
+    sols: [],
+    people: [],
+    execText: '',
+    apiId: r.id,
+  }
+}
+
+export function useIssues() {
+  const [issues, setIssues] = useState<Issue[]>(mockIssues)
+  const [loading, setLoading] = useState(USE_API)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    if (!USE_API) return
+    api<ApiIssue[]>('/api/issues?status=open')
+      .then(async (rows) => {
+        if (!Array.isArray(rows)) throw new Error('预警数据格式异常')
+        const mapped = rows.map(normalizeIssue)
+        // 预取每个预警的方案，消除异步空窗导致的渲染崩溃
+        await Promise.all(mapped.map(async (issue) => {
+          try {
+            const sols = await api<ApiSolution[]>(`/api/issues/${issue.apiId}/solutions`)
+            if (Array.isArray(sols) && sols.length) {
+              issue.sols = sols.map((s) => [
+                s.kind === 'recommended' ? '推荐' : '备选',
+                s.title || '方案',
+                s.description || '',
+                s.eta || '',
+              ])
+            }
+          } catch (e) { console.error('预取方案失败', e) }
+        }))
+        setIssues(mapped.length ? mapped : mockIssues)
+      })
+      .catch((e) => { console.error('获取预警失败，回退 mock', e); setError('API 不可用，使用演示数据') })
+      .finally(() => setLoading(false))
+  }, [])
+
+  return { issues, loading, error }
+}
+
+/** 加载某个预警的方案（API 模式），返回 Issue.sols 结构 */
+export async function loadSolutions(apiId?: string): Promise<Issue['sols'] | null> {
+  if (!USE_API || !apiId) return null
+  try {
+    const rows = await api<ApiSolution[]>(`/api/issues/${apiId}/solutions`)
+    if (!Array.isArray(rows)) return null
+    return rows.map((s) => [s.kind === 'recommended' ? '推荐' : '备选', s.title || '方案', s.description || '', s.eta || ''])
+  } catch (e) {
+    console.error('获取方案失败', e)
+    return null
+  }
+}
+
+export { USE_API }
