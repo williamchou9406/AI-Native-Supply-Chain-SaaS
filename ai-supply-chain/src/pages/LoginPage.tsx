@@ -29,13 +29,15 @@ export default function LoginPage() {
   const [success, setSuccess] = useState('')
   const [loading, setLoading] = useState(false)
   const [ssoHint, setSsoHint] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
+  const showDemoAccounts = !import.meta.env.PROD
   const login = useUIStore((s) => s.login)
 
   const doLogin = () => {
     if (!username.trim() || !password) { setError('请输入账号和密码'); return }
     setLoading(true); setError('')
     api<LoginResponse>('/api/auth/login', {
-      method: 'POST', body: { name: username.trim(), password }, auth: false,
+      method: 'POST', body: { username: username.trim(), password }, auth: false,
     }).then((res) => {
       setToken(res.token)
       login({
@@ -58,7 +60,7 @@ export default function LoginPage() {
     if (password !== confirmPwd) { setError('两次输入的密码不一致'); return }
     setLoading(true); setError('')
     api<{ username: string; name: string; role: string }>('/api/auth/register', {
-      method: 'POST', body: { username: username.trim(), name: name.trim(), password }, auth: false,
+      method: 'POST', body: { username: username.trim(), name: name.trim(), password, inviteCode: inviteCode.trim() || undefined }, auth: false,
     }).then((res) => {
       setSuccess(`账号 ${res.username} 创建成功（角色：${res.role}），请使用账号密码登录`)
       setTab('login'); setPassword(''); setConfirmPwd(''); setError('')
@@ -81,7 +83,7 @@ export default function LoginPage() {
       <div className="login-left">
         <span className="orb a" /><span className="orb b" />
         <div className="login-brand">
-          <span className="tag">AI NATIVE · 供应链 + 门店智能操作系统</span>
+          <span className="tag">智能供应链 · 供应链与门店操作系统</span>
           <h1>供应链的事，<br /><em>AI 先想到，</em><br />你来决定。</h1>
           <p>商超、4S 店、餐饮连锁、洗衣店、便利店、药店、生鲜店……凡有「供应链 + 门店」的场景皆可使用。以人为核心、以场为空间、以货为对象，AI 主动巡检、提前预警、带好方案，让每一次调货都有据可依、有人负责、有迹可循。</p>
           <div className="values">
@@ -110,16 +112,20 @@ export default function LoginPage() {
               {error && <p className="form-msg error">{error}</p>}
               {success && <p className="form-msg success">{success}</p>}
 
-              <div className="divider">演示账号（点击自动填充）</div>
-              <div className="demo-accounts">
-                {demoAccounts.map((a) => (
-                  <button key={a.username} className="demo-account" onClick={() => fillDemo(a.username, a.password)}>
-                    <span className="da-label">{a.label}</span>
-                    <code>{a.username} / {a.password}</code>
-                    <small>{a.desc}</small>
-                  </button>
-                ))}
-              </div>
+              {showDemoAccounts && (
+                <>
+                  <div className="divider">演示账号（点击自动填充）</div>
+                  <div className="demo-accounts">
+                    {demoAccounts.map((a) => (
+                      <button key={a.username} className="demo-account" onClick={() => fillDemo(a.username, a.password)}>
+                        <span className="da-label">{a.label}</span>
+                        <code>{a.username} / {a.password}</code>
+                        <small>{a.desc}</small>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
 
               <div className="divider">企业身份登录（OA / OSS）</div>
               <div className="sso-grid">
@@ -141,6 +147,7 @@ export default function LoginPage() {
               <div className="field"><label>姓名</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="请输入真实姓名" /></div>
               <div className="field"><label>密码</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="至少 8 位" /></div>
               <div className="field"><label>确认密码</label><input type="password" value={confirmPwd} onChange={(e) => setConfirmPwd(e.target.value)} placeholder="再次输入密码" /></div>
+              <div className="field"><label>邀请码（如管理员已启用）</label><input value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} placeholder="选填，由管理员提供" /></div>
               <button className="btn" onClick={doRegister} disabled={loading}>{loading ? '创建中…' : '创建账号'}</button>
               {error && <p className="form-msg error">{error}</p>}
               <p className="note">注册账号默认为普通用户角色，仅可访问本店数据范围。管理员账号由系统预置。</p>
@@ -149,7 +156,7 @@ export default function LoginPage() {
         </div>
       </div>
 
-      <div className="login-copyright">© 2026 AI Native Supply Chain · 企业版权所有</div>
+      <div className="login-copyright">© 2026 智能供应链 · 企业版权所有</div>
     </div>
   )
 }

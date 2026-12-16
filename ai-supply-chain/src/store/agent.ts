@@ -38,6 +38,7 @@ interface AgentState {
   refreshGreeting: () => void
   send: (text: string, label?: string) => void
   runTaskCard: (card: AgentTaskCard) => void
+  retryTaskCard: (card: AgentTaskCard) => void
   runInsightCard: (card: InsightCard) => void
   confirm: (id: string) => void
   applyResponse: (res: AgentTurnResponse) => void
@@ -46,7 +47,7 @@ interface AgentState {
 function toMessage(res: AgentTurnResponse, from: 'me' | 'ai', text: string): AgentMessage {
   return {
     id: crypto.randomUUID(), from, text,
-    source: `${res.source} · 规则版本 ${res.ruleVersion}${res.synthetic ? ' · synthetic' : ''}`,
+    source: `${res.source} · 规则版本 ${res.ruleVersion}${res.synthetic ? ' · 演示数据' : ''}`,
     reasoning: res.reasoning, toolCalls: res.toolCalls, plans: res.plans, confirmation: res.pendingConfirmation,
     taskCards: res.taskCards,
   }
@@ -60,7 +61,7 @@ function formatBriefing(name: string, report: BriefingResult) {
   const todos = unfinished.slice(0, 3).map((task) => task.title || task.status || '待办任务').join('、') || '暂无未完成事项'
   const memory = memories[0]?.content ? `\n我记得：${memories[0].content}` : ''
   const finance = report?.finance?.current?.amount !== undefined
-    ? `\n金额概览：当日销售 ￥${report.finance!.current!.amount}（synthetic），环比 ${((report.finance!.mom || 0) * 100).toFixed(1)}%。`
+    ? `\n金额概览：当日销售 ${report.finance!.current!.amount} 元，环比 ${((report.finance!.mom || 0) * 100).toFixed(1)}%。`
     : ''
   return `${name}，早上好。我已完成登录前主动巡检，先向你汇报：\n\n发现 ${issues.length} 项风险：\n${risks}\n\n待办：${todos}${finance}${memory}\n\n我已按建议值准备好处置方案，等待你指示；所有写操作仍会先请你确认。`
 }
@@ -114,7 +115,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
               id: crypto.randomUUID(),
               from: 'ai',
               text: cards.length ? deckLeads[persona](cards.length, urgent) : formatBriefing(userName, report),
-              source: '主动巡检 · 登录自动汇报 · synthetic',
+              source: '主动巡检 · 登录自动汇报',
               taskCards: cards.length ? cards : undefined,
             },
           ],
@@ -165,7 +166,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       ...get().messages.map((m) => ({
         ...m,
         taskCards: m.taskCards?.map((c) => c.status === 'running'
-          ? { ...c, status: res.humanState === 'error' ? 'failed' as const : 'awaiting_confirm' as const }
+          ? {
+            ...c,
+            status: res.humanState === 'error' ? 'failed' as const
+              : res.pendingConfirmation ? 'awaiting_confirm' as const : 'done' as const,
+            confirmationId: res.pendingConfirmation?.id,
+          }
           : c),
       })),
       toMessage(res, 'ai', res.answer),
@@ -180,6 +186,16 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       })),
     }))
     get().send(card.prompt, `执行任务卡：${card.title}`)
+  },
+  retryTaskCard: (card) => {
+    const next = { ...card, status: 'pending' as const, confirmationId: undefined }
+    set((state) => ({
+      messages: state.messages.map((m) => ({
+        ...m,
+        taskCards: m.taskCards?.map((c) => c.id === card.id ? next : c),
+      })),
+    }))
+    get().runTaskCard(next)
   },
   runInsightCard: (card) => {
     if (get().thinking) return
@@ -213,9 +229,10 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         set((state) => ({
           messages: state.messages.map((m) => ({
             ...m,
-            taskCards: m.taskCards?.map((c) => c.status === 'awaiting_confirm'
+            taskCards: m.taskCards?.map((c) => c.confirmationId === id && c.status === 'awaiting_confirm'
               ? { ...c, status: res.humanState === 'error' ? 'failed' as const : 'done' as const }
               : c),
+            confirmation: m.confirmation?.id === id && res.humanState !== 'error' ? undefined : m.confirmation,
           })),
         }))
       })

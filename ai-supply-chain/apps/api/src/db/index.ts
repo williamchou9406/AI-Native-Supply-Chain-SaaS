@@ -4,10 +4,12 @@ const require = createRequire(import.meta.url)
 const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite')
 import { config } from '../config'
 import { SCHEMA_STATEMENTS } from './schema'
+import { runMigrations } from './migrations'
 
 export type Row = Record<string, unknown>
 
 export interface DbAdapter {
+  readonly driver: 'sqlite' | 'postgres'
   query<T = Row>(sql: string, params?: unknown[]): Promise<T[]>
   execute(sql: string, params?: unknown[]): Promise<void>
   init(): Promise<void>
@@ -15,6 +17,7 @@ export interface DbAdapter {
 }
 
 class SqliteAdapter implements DbAdapter {
+  readonly driver = 'sqlite' as const
   private db: InstanceType<typeof DatabaseSync>
 
   constructor(file: string) {
@@ -22,7 +25,10 @@ class SqliteAdapter implements DbAdapter {
     this.db = new DatabaseSync(realPath)
   }
 
-  async init() { SCHEMA_STATEMENTS.forEach((s) => this.db.exec(s)) }
+  async init() {
+    SCHEMA_STATEMENTS.forEach((s) => this.db.exec(s))
+    await runMigrations(this)
+  }
 
   async query<T = Row>(sql: string, params: unknown[] = []): Promise<T[]> {
     return this.db.prepare(sql).all(...(params as (string | number | bigint | null)[])) as T[]
@@ -46,6 +52,7 @@ class SqliteAdapter implements DbAdapter {
 }
 
 class PostgresAdapter implements DbAdapter {
+  readonly driver = 'postgres' as const
   private pool: pg.Pool
 
   constructor(url: string) {
@@ -53,7 +60,8 @@ class PostgresAdapter implements DbAdapter {
   }
 
   async init() {
-    await Promise.all(SCHEMA_STATEMENTS.map((s) => this.pool.query(s)))
+    for (const statement of SCHEMA_STATEMENTS) await this.pool.query(statement)
+    await runMigrations(this)
   }
 
   private toPg(sql: string): string {
@@ -73,6 +81,7 @@ class PostgresAdapter implements DbAdapter {
   async transaction<T>(fn: (tx: DbAdapter) => Promise<T>): Promise<T> {
     const client = await this.pool.connect()
     const tx: DbAdapter = {
+      driver: 'postgres',
       init: async () => undefined,
       transaction: (nested) => nested(tx),
       query: async <R = Row>(sql: string, params: unknown[] = []) => {

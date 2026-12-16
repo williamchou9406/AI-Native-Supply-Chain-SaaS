@@ -20,8 +20,7 @@ export default function InsightDeck() {
       <div className="layer-head">
         <span className="layer-index">03</span>
         <div className="layer-title">
-          <h3><TrendingUp size={15} aria-hidden="true" /> 洞察层 · Top10 预测卡</h3>
-          <p>基于当前数据推断潜在问题；卡片同样可作为 Agent 任务输入</p>
+          <h3><TrendingUp size={15} aria-hidden="true" /> 洞察层 · 十大预测卡</h3>
         </div>
         <span className="chip">{cards.length} / 10</span>
       </div>
@@ -37,20 +36,24 @@ export default function InsightDeck() {
               className={`insight-card priority-${card.priority}`}
               disabled={thinking}
               onClick={() => runInsightCard(card)}
+              title={`${card.title}\n信号：${card.signal}\n预测：${card.prediction}\n建议：${card.suggestion}`}
               aria-label={`${priorityLabel[card.priority]} ${card.title}，点击让 Agent 给出解决方案`}
             >
               <div className="insight-top">
                 <span className="insight-rank">{String(index + 1).padStart(2, '0')}</span>
                 <span className={`task-priority ${card.priority}`}>{priorityLabel[card.priority]}</span>
                 <span className="insight-kind"><Sparkles size={11} aria-hidden="true" /> {kindLabel[card.kind]}</span>
+                <span className="insight-confidence">{Math.round(card.confidence * 100)}%</span>
               </div>
               <b className="insight-title">{card.title}</b>
-              <div className="insight-signal"><span>观测信号</span>{card.signal}</div>
-              <div className="insight-prediction"><span>趋势预测</span>{card.prediction}</div>
-              <div className="insight-suggestion"><span>建议</span>{card.suggestion}</div>
+              <div className="insight-copy">
+                <div className="insight-signal"><span>信号</span><p>{card.signal}</p></div>
+                <div className="insight-prediction"><span>预测</span><p>{card.prediction}</p></div>
+                <div className="insight-suggestion"><span>建议</span><p>{card.suggestion}</p></div>
+              </div>
               <div className="insight-foot">
-                <span><MapPin size={11} aria-hidden="true" /> {card.locationName || '当前权限范围'} · 置信度 {Math.round(card.confidence * 100)}%</span>
-                <em>解决方案 <ArrowUpRight size={12} aria-hidden="true" /></em>
+                <span><MapPin size={11} aria-hidden="true" /> {card.locationName || '当前权限范围'}</span>
+                <em>生成方案 <ArrowUpRight size={12} aria-hidden="true" /></em>
               </div>
             </button>
           ))}

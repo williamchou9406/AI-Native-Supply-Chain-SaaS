@@ -122,7 +122,7 @@ export default function FloatingAgentHost() {
           <button className={`floating-agent-btn ${dragging ? 'dragging' : ''}`} data-testid="floating-agent-button"
             onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={finishDrag} onPointerCancel={finishDrag}
             aria-label={`拖动或点击唤起 ${config.name} 智能助理`}>
-            <AvatarCanvas config={config} state={humanState} height={78} />
+            <AvatarCanvas config={config} state={humanState} height={78} interactive />
             <span className="floating-agent-name">{config.name}</span>
           </button>
           <span className="floating-agent-hint">拖动 / 点击对话</span>

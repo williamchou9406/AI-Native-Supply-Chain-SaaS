@@ -23,6 +23,8 @@ export interface PlanItemView {
   status: 'pending' | 'running' | 'done' | 'failed' | 'manual_required'
   progress: number
   result?: string
+  screen?: string
+  navLabel?: string
 }
 
 export interface PlanView {

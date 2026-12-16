@@ -30,7 +30,6 @@ export default function AgentChatPanel({ compact = false }: { compact?: boolean 
                 </>
               ) : <p>{m.text}</p>}
               <AgentActionCard message={m} onConfirm={confirm} confirming={thinking} />
-              {m.source && <small>{m.source}</small>}
             </div>
           </div>
         ))}

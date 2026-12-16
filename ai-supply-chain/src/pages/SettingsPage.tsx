@@ -5,6 +5,7 @@ import { useAgentStore } from '../store/agent'
 import { useAvatarStore } from '../store/avatar'
 import type { AvatarConfig } from '../types'
 import { AvatarCanvas } from '../features/avatar/AvatarCanvas'
+import UserAuthorizationPanel from '../features/admin/UserAuthorizationPanel'
 
 const connectors: [string, string, string, boolean][] = [
   ['支','支付宝 POS','销售明细 / 退货（只读）',true],
@@ -33,7 +34,7 @@ export default function SettingsPage() {
   return (
 
     <>
-      <SectionHead kicker="Settings · 系统设置" title={<>按你的方式<span className="grad">定义一切</span></>} desc="自定义页面、虚拟网址、OSS 跳转、第三方系统对接与页面展示" />
+      <SectionHead kicker="设置 · 系统设置" title={<>按你的方式<span className="grad">定义一切</span></>} desc="自定义页面、虚拟网址、文件跳转、第三方系统对接与页面展示" />
       <Win url="app.supply-ai.cn / settings">
         <div style={{ padding: 22 }}>
           <div className="card agent-settings-entry">
@@ -43,8 +44,8 @@ export default function SettingsPage() {
               <p>重新编辑形象、名字、主色、配饰与语音偏好。设置会同步到全局悬浮入口。</p>
               <div className="agent-settings-meta">
                 <span>预设：{config.presetId}</span>
-                <span>资产：{config.assetType.toUpperCase()}</span>
-                <span>配饰：{config.accessory}</span>
+                <span>资产：{config.assetType === 'glb' ? '三维模型' : '虚拟形象模型'}</span>
+                <span>配饰：{config.accessory === 'glowRing' ? '光环' : config.accessory === 'headset' ? '耳机' : config.accessory === 'badge' ? '徽章' : '无'}</span>
                 <span>语音：{config.voiceEnabled ? '开启' : '关闭'}</span>
                 <span>风格：{personas.find((p) => p.id === config.persona)?.label || '俏皮轻快'}</span>
               </div>
@@ -53,7 +54,7 @@ export default function SettingsPage() {
           </div>
 
           <div className="card agent-persona-card">
-            <h3><span className="tag ai-bg">✦</span>Agent 对话风格</h3>
+            <h3><span className="tag ai-bg">✦</span>智能体对话风格</h3>
             <p>决定登录问候、任务卡说明与执行回执的语气。切换后下次登录即可感受到变化。</p>
             <div className="persona-row">
               {personas.map((persona) => (
@@ -96,6 +97,7 @@ export default function SettingsPage() {
               {connectors.map((c) => <div key={c[0]} className="connector"><div className="ci">{c[0]}</div><div><div className="cn">{c[1]}</div><div className="cd">{c[2]}</div></div><div className="spacer" /><span className={`status ${c[3] ? 'on' : 'off'}`}>{c[3] ? '已连接' : c[0] === '+' ? '添加' : '沙箱联调'}</span></div>)}
             </div>
           </div>
+          <UserAuthorizationPanel />
           <DataIngestPanel />
 
           <div className="card" style={{ marginTop: 16 }}>

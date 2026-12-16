@@ -91,6 +91,9 @@ export const SCHEMA_STATEMENTS = [
     id TEXT PRIMARY KEY, job_name TEXT NOT NULL, status TEXT NOT NULL, processed INTEGER NOT NULL DEFAULT 0,
     error TEXT, started_at TEXT NOT NULL, finished_at TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS job_locks (
+    job_name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS sales_facts (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, location_id TEXT NOT NULL, sku_id TEXT NOT NULL,
     occurred_at TEXT NOT NULL, quantity INTEGER NOT NULL, amount REAL NOT NULL, synthetic INTEGER NOT NULL DEFAULT 1
@@ -98,6 +101,9 @@ export const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS finance_metrics (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, location_id TEXT NOT NULL, period TEXT NOT NULL,
     period_key TEXT NOT NULL, quantity INTEGER NOT NULL, amount REAL NOT NULL, synthetic INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti TEXT PRIMARY KEY, expires_at TEXT NOT NULL, revoked_at TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS solution_evals (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, solution_id TEXT NOT NULL, score REAL NOT NULL,

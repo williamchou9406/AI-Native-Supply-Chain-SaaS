@@ -51,7 +51,7 @@ export async function buildTaskCards(issues: Awaited<ReturnType<typeof listIssue
       impact: `置信度 ${Math.round(Number(issue.confidence || 0) * 100)}% · ${locationNameOf(String(issue.location_id))}`,
       locationId: String(issue.location_id),
       locationName: locationNameOf(String(issue.location_id)),
-      source: '风险巡检 · synthetic',
+      source: '风险巡检',
       prompt: `[task-card:issue:${issue.id}] ${issue.title}`,
       status: 'pending',
     })
@@ -60,20 +60,21 @@ export async function buildTaskCards(issues: Awaited<ReturnType<typeof listIssue
   for (const task of tasks.filter((t) => t.status !== 'done').slice(0, 4)) {
     const current = String(task.status || 'pending')
     const next = ({ pending: 'approved', approved: 'executing', executing: 'done' } as Record<string, string>)[current] || 'executing'
+    const statusLabel: Record<string, string> = { pending: '待处理', approved: '待审批', executing: '执行中', done: '已完成' }
     cards.push({
       id: `task:${String(task.id)}`,
       kind: 'task',
       ...(current === 'executing' ? PRIORITY.high : PRIORITY.mid),
       title: String(task.title || `调拨任务 ${String(task.id).slice(0, 8)}`),
-      summary: `任务当前状态 ${current}，需要继续推进到 ${next}。`,
-      suggestion: `推进至 ${next} · 复核回单与到店确认`,
+      summary: `任务当前状态为${statusLabel[current] || '待处理'}，需要继续推进到${statusLabel[next] || '执行中'}。`,
+      suggestion: `推进至${statusLabel[next] || '执行中'}，复核回单与到店确认`,
       impact: `负责人 ${String(task.approver_name || '未指派')}`,
       ...(() => {
         const related = issues.find((i) => i.id === task.issue_id)
         const locationId = String(related?.location_id || scopedLocation.locationId)
         return { locationId, locationName: locationNameOf(locationId) }
       })(),
-      source: '任务台账 · synthetic',
+      source: '任务台账',
       prompt: `[task-card:task:${String(task.id)}] 推进任务 ${String(task.id).slice(0, 8)}`,
       status: 'pending',
     })
@@ -87,9 +88,9 @@ export async function buildTaskCards(issues: Awaited<ReturnType<typeof listIssue
       title: '当日经营数据复核',
       summary: `当日销售 ￥${finance.current.amount}，需确认金额与渠道口径是否一致。`,
       suggestion: `环比 ${((finance.mom || 0) * 100).toFixed(1)}%，按建议值复核异常波动`,
-      impact: '金额权限已校验 · synthetic',
+      impact: '金额权限已校验',
       ...scopedLocation,
-      source: '财务分析 · synthetic',
+      source: '财务分析',
       prompt: '[task-card:finance:day] 复核当日经营数据',
       status: 'pending',
     })
@@ -104,9 +105,9 @@ export async function buildTaskCards(issues: Awaited<ReturnType<typeof listIssue
       title: '长期记忆核对',
       summary: String(memory.content || '存在未核对的长期偏好'),
       suggestion: '按记忆中的偏好调整今日任务排序',
-      impact: `记录类型 ${String(memory.kind || 'preference')}`,
+      impact: `记录类型 ${String(memory.kind || 'preference') === 'preference' ? '偏好' : '事项'}`,
       ...scopedLocation,
-      source: '长期记忆 · synthetic',
+      source: '长期记忆',
       prompt: '[task-card:memory] 核对长期记忆并调整今日排序',
       status: 'pending',
     })
@@ -121,7 +122,7 @@ export async function buildTaskCards(issues: Awaited<ReturnType<typeof listIssue
     suggestion: '按人场货维度复核变化，锁定需人工介入的节点',
     impact: '只读分析，不触发写操作',
     ...scopedLocation,
-    source: '全盘巡检 · synthetic',
+    source: '全盘巡检',
     prompt: '[task-card:inspection] 执行人场货全盘巡检',
     status: 'pending',
   })

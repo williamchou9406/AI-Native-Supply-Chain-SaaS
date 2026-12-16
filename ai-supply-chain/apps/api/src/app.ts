@@ -17,9 +17,11 @@ import { avatarRouter } from './routes/avatar'
 import { eventsRouter } from './routes/events'
 import { reportsRouter } from './routes/reports'
 import { adminRouter } from './routes/admin'
+import { catalogRouter } from './routes/catalog'
 
 export function createApp() {
   const app = express()
+  app.set('trust proxy', config.trustProxy ? 1 : false)
   app.use(helmet())
   app.use(cors({ origin: config.corsOrigin, credentials: true }))
   app.use(express.json({ limit: '2mb' }))
@@ -39,6 +41,7 @@ export function createApp() {
   app.use('/api/events', eventsRouter)
   app.use('/api/reports', reportsRouter)
   app.use('/api/admin', adminRouter)
+  app.use('/api/catalog', catalogRouter)
 
   app.use(notFound)
   app.use(errorHandler)

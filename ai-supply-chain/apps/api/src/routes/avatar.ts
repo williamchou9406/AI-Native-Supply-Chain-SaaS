@@ -34,6 +34,7 @@ avatarRouter.put('/config', async (req, res) => {
 })
 
 avatarRouter.post('/generate', async (req, res) => {
-  const body = z.object({ style: z.enum(['tech', 'nature', 'warm']), tone: z.enum(['calm', 'lively', 'professional']), nameHint: z.string().optional() }).parse(req.body)
-  ok(res, { config: generateAvatar(body), suggestedName: suggestAvatarName(body) })
+  const parsed = z.object({ style: z.enum(['tech', 'nature', 'warm']), tone: z.enum(['calm', 'lively', 'professional']), nameHint: z.string().optional() }).safeParse(req.body)
+  if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
+  ok(res, { config: generateAvatar(parsed.data), suggestedName: suggestAvatarName(parsed.data) })
 })

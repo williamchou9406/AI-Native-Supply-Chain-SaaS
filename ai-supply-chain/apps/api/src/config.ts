@@ -12,6 +12,8 @@ if (!jwtSecret || jwtSecret.length < 24) {
 }
 
 export const config = {
+  isProduction,
+  trustProxy: (process.env.TRUST_PROXY || 'false') === 'true',
   dbDriver: (process.env.DB_DRIVER || 'sqlite') as 'sqlite' | 'postgres',
   databaseUrl: process.env.DATABASE_URL || 'file:./dev.db',
   jwtSecret,
@@ -29,10 +31,13 @@ export const config = {
   corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
   registrationInviteCode: process.env.REGISTRATION_INVITE_CODE || '',
   agentEnabled: (process.env.AGENT_ENABLED || 'true') !== 'false',
+  defaultCity: process.env.DEFAULT_CITY || '杭州',
   agentTimezone: process.env.AGENT_TIMEZONE || 'Asia/Shanghai',
   agentConfirmationTtlMinutes: Number(process.env.AGENT_CONFIRMATION_TTL || 15),
   agentMaxTools: Number(process.env.AGENT_MAX_TOOLS || 3),
   agentMemoryCron: process.env.AGENT_MEMORY_CRON || '0 0 * * *',
   agentScanCron: process.env.AGENT_SCAN_CRON || '30 1 * * *',
   schedulerEnabled: (process.env.SCHEDULER_ENABLED || 'true') !== 'false',
+  jobLockTtlMinutes: Number(process.env.JOB_LOCK_TTL_MINUTES || 30),
+  aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS || 8000),
 }

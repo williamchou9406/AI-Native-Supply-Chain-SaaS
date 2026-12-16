@@ -22,7 +22,7 @@ export default function HomePage() {
     <>
       <div className="section-head">
         <div>
-          <div className="kicker">Home · 工作台</div>
+          <div className="kicker">首页 · 工作台</div>
           <div className="h1">你好，<span className="grad">今天从一句话开始</span></div>
         </div>
         <div className="home-toolbar">
@@ -39,8 +39,7 @@ export default function HomePage() {
               <div className="layer-head">
                 <span className="layer-index">02</span>
                 <div className="layer-title">
-                  <h3><Bot size={15} aria-hidden="true" /> Agent 贴身助理</h3>
-                  <p>拟人化问候 · 任务卡清单 · 文字 / 语音输入</p>
+                  <h3><Bot size={15} aria-hidden="true" /> 智能体贴身助理</h3>
                 </div>
               </div>
               <AgentChatPanel />
@@ -51,7 +50,7 @@ export default function HomePage() {
           <Guide show={showGuide} onClose={() => setShowGuide(false)} />
         </div>
       </Win>
-      <div className="foot">Agent 仅在权限范围内分析与执行；所有写操作均需授权人员确认后才会发生。数据来源与规则版本可在各卡片详情中查看。</div>
+      <div className="foot">智能体仅在权限范围内分析与执行；所有写操作均需授权人员确认后才会发生。数据来源与规则版本可在各卡片详情中查看。</div>
     </>
   )
 }

@@ -16,7 +16,7 @@ export default function InsightsPage() {
 
   return (
     <>
-      <SectionHead kicker="Insights · 数据洞察" title={<>人场货变化<span className="grad">一目了然</span></>} desc="定时全盘分析、同比环比与 synthetic 财务演示数据。" />
+      <SectionHead kicker="经营 · 数据洞察" title={<>人场货变化<span className="grad">一目了然</span></>} desc="定时全盘分析、同比环比与演示财务数据。" />
       <Win url="app.supply-ai.cn / insights">
         <div className="agent-page-stack">
           <div className="card filter-row">
@@ -26,7 +26,7 @@ export default function InsightsPage() {
           </div>
           {user?.amountPermission ? (
             <div className="card metric-card">
-              <span className="kicker">{period} · synthetic</span>
+              <span className="kicker">{period === 'week' ? '本周' : period === 'month' ? '本月' : '当日'}经营概览</span>
               <h2>￥{finance?.current?.amount ?? 0}</h2>
               <p>同比 {((finance?.yoy ?? 0) * 100).toFixed(1)}% · 环比 {((finance?.mom ?? 0) * 100).toFixed(1)}%</p>
             </div>

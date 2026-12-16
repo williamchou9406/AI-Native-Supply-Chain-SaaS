@@ -5,8 +5,7 @@ interface Bucket { count: number; resetAt: number }
 const buckets = new Map<string, Bucket>()
 
 function clientKey(req: Request) {
-  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()
-  return forwarded || req.ip || 'unknown'
+  return req.ip || req.socket.remoteAddress || 'unknown'
 }
 
 export function rateLimit(prefix: string, max: number, windowMs: number) {

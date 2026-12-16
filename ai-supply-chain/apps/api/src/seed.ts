@@ -1,30 +1,31 @@
 import { db } from './db'
+import { config } from './config'
 
 function id() { return crypto.randomUUID() }
 
 export async function seed() {
-  // 迁移：为旧库补 username 列（CREATE TABLE IF NOT EXISTS 不会改已有表）
-  try {
-    await db.execute('ALTER TABLE users ADD COLUMN username TEXT')
-  } catch (e) {
-    // 列已存在时忽略
-    const msg = e instanceof Error ? e.message : String(e)
-    if (!msg.includes('duplicate column') && !msg.includes('already exists')) console.error('迁移 username 列异常', msg)
+  await migrateLegacyScopes()
+  if (config.isProduction && (!process.env.SEED_ADMIN_PASSWORD || !process.env.SEED_USER_PASSWORD)) {
+    throw new Error('生产环境必须设置 SEED_ADMIN_PASSWORD 与 SEED_USER_PASSWORD 才能初始化账号')
   }
-  try {
-    await db.execute('ALTER TABLE users ADD COLUMN amount_permission INTEGER NOT NULL DEFAULT 0')
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e)
-    if (!msg.includes('duplicate column') && !msg.includes('already exists')) console.error('迁移 amount_permission 列异常', msg)
-  }
-  await seedFinanceFacts()
 
   const existing = await db.query('SELECT id FROM tenants LIMIT 1')
   if (existing.length === 0) {
     await seedFullDatabase()
   } else {
-    // 幂等补齐演示账号（老库也能拿到 admin/user）
     await ensureAccounts()
+  }
+  await seedFinanceFacts()
+}
+
+async function migrateLegacyScopes() {
+  const rows = await db.query<{ id: string; scope: string }>(
+    "SELECT id,scope FROM users WHERE role=? AND scope LIKE '本城%'", ['城市经理'],
+  )
+  for (const row of rows) {
+    if (/[\u4e00-\u9fa5]{2}市/.test(row.scope)) continue
+    const scope = `${config.defaultCity}市 · ${row.scope}`.replace(/\s+/g, ' ').trim()
+    await db.execute('UPDATE users SET scope=? WHERE id=?', [scope, row.id])
   }
 }
 
@@ -52,7 +53,7 @@ async function seedFullDatabase() {
 
   const users = [
     ['manager_li', '店长', '李伟', '杭州龙翔桥店 · 本店全量 + 相邻店库存摘要', 'demo1234'],
-    ['city_zhang', '城市经理', '张敏', '本城 6 店 + 前置仓 + 区域仓 · 跨店直批', 'demo1234'],
+    ['city_zhang', '城市经理', '张敏', '杭州市 · 本城门店 + 前置仓 + 区域仓 · 跨店直批', 'demo1234'],
     ['planner_wang', '供应链计划', '王芳', '全市库存 + 在途 + 供应商可供', 'demo1234'],
     ['warehouse_chen', '仓库主管', '陈刚', '杭州仓 A · 库位 / 批次 / 月台', 'demo1234'],
   ]

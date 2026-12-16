@@ -25,6 +25,15 @@ export interface InsightCard {
 
 const order = { urgent: 0, high: 1, mid: 2, low: 3 }
 
+function brief(value: unknown, max = 42) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim()
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+function money(amount: number) {
+  return `￥${Math.round(amount).toLocaleString('zh-CN')}`
+}
+
 function scopeFilter(scope: ScopeInfo, column = 's.location_id'): { sql: string; params: string[] } {
   if (scope.allLocations) return { sql: '', params: [] }
   if (!scope.locationIds.length) return { sql: ' AND 1=0', params: [] }
@@ -43,9 +52,9 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
       id: `risk:${issue.id}`,
       kind: 'risk',
       title: issue.title,
-      signal: `${issue.description || issue.root_cause}（置信度 ${Math.round(confidence * 100)}%）`,
-      prediction: confidence >= 0.8 ? '未来 24 小时内可能扩大为缺货或客户投诉' : '未来 3 天内若未处置，可能影响门店履约',
-      suggestion: scored[0] ? `按建议值 ${scored[0].score} 采用「${scored[0].title}」` : '先做只读分析，再确定处置方案',
+      signal: brief(issue.description || issue.root_cause || issue.title, 46),
+      prediction: confidence >= 0.8 ? '预计 24 小时内扩大为缺货或客户投诉，建议优先处置。' : '预计 3 天内影响门店履约，建议先复核再决策。',
+      suggestion: scored[0] ? `建议采用「${brief(scored[0].title, 18)}」，由有权者确认后执行。` : '建议先做只读分析，再确定处置方案。',
       confidence,
       priority: issue.level === 'urgent' ? 'urgent' : confidence >= 0.8 ? 'high' : 'mid',
       locationId: String(issue.location_id),
@@ -65,10 +74,10 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
     cards.push({
       id: `stock:${String(row.location_id)}:${String(row.sku_id)}`,
       kind: 'stock',
-      title: `${String(row.sku)}${String(row.code || '')} 库存偏低`,
-      signal: `${String(row.location)} 可用库存 ${available} 件`,
-      prediction: available <= 6 ? '按近 7 日销售速度，可能在 2 天内断货' : '可能在 3–5 天内触发安全库存预警',
-      suggestion: '先核对在途与相邻店库存，再决定是否申请调拨',
+      title: `${String(row.sku)} 库存偏低`,
+      signal: `${String(row.location)} 可用 ${available} 件，低于动态安全水位。`,
+      prediction: available <= 6 ? '按近 7 日销售速度，预计 2 天内断货。' : '预计 3–5 天内触发安全库存预警。',
+      suggestion: '建议核对在途与相邻店库存，再决定是否申请调拨。',
       confidence: Math.min(0.95, 0.62 + (12 - available) * 0.03),
       priority: available <= 6 ? 'high' : 'mid',
       locationId: String(row.location_id),
@@ -89,9 +98,9 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
       id: `expiry:${String(row.batch)}:${String(row.location_id)}`,
       kind: 'expiry',
       title: `${String(row.sku)} 临期批次 ${String(row.batch)}`,
-      signal: `${String(row.location)} 剩余 ${Number(row.available || 0)} 件，距到期 ${days} 天`,
-      prediction: days <= 2 ? '若不处理，可能在到期前无法售罄' : '未来一周存在临期报废风险',
-      suggestion: '生成促销或捆绑销售草稿，人工审核后执行',
+      signal: `${String(row.location)} 剩余 ${Number(row.available || 0)} 件，距到期 ${days} 天。`,
+      prediction: days <= 2 ? '预计到期前难以售罄，存在报废风险。' : '未来一周存在临期积压风险，建议提前处理。',
+      suggestion: '建议生成促销 / 捆绑草稿，人工审核后执行。',
       confidence: 0.86,
       priority: days <= 2 ? 'urgent' : 'mid',
       locationId: String(row.location_id),
@@ -109,9 +118,9 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
       id: `logistics:${String(row.id)}`,
       kind: 'logistics',
       title: `运单 ${String(row.code)} 进度待跟进`,
-      signal: `${String(row.from_loc)} → ${String(row.to_loc)}，当前进度 ${Number(row.progress || 0)}%，ETA ${String(row.eta)}`,
-      prediction: Number(row.progress || 0) < 50 ? '存在延误风险，可能影响门店收货' : '接近到店，需准备签收复核',
-      suggestion: '核对物流轨迹并准备收货回单，异常节点交人工处理',
+      signal: `${String(row.from_loc)} → ${String(row.to_loc)}，进度 ${Number(row.progress || 0)}%，ETA ${String(row.eta)}。`,
+      prediction: Number(row.progress || 0) < 50 ? '存在延误风险，可能影响门店收货计划。' : '预计即将到店，建议提前准备签收复核。',
+      suggestion: '建议核对物流轨迹并准备收货回单，异常节点交人工处理。',
       confidence: 0.72,
       priority: Number(row.progress || 0) < 50 ? 'mid' : 'low',
       locationId: locationId || '',
@@ -128,9 +137,10 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
         id: 'finance:day',
         kind: 'finance',
         title: '当日销售波动预测',
-        signal: `当日销售 ￥${finance.current.amount}，环比 ${(finance.mom * 100).toFixed(1)}%`,
-        prediction: finance.mom < -0.05 ? '按当前趋势，明日销售可能继续下滑' : '当前趋势稳定，建议保持现有备货节奏',
-        suggestion: '复核渠道口径与重点 SKU 动销，再决定是否调整补货',
+        signal: `当日销售 ${money(finance.current.amount)}，环比 ${(finance.mom * 100).toFixed(1)}%。`,
+        prediction: finance.mom < -0.05 ? '按当前趋势，明日销售可能继续下滑。' : '当前趋势稳定，建议保持现有备货节奏。',
+        suggestion: '建议复核渠道口径与重点 SKU 动销，再决定是否调整补货。',
+
         confidence: 0.68,
         priority: finance.mom < -0.05 ? 'high' : 'low',
         locationId: scope.locationIds[0] || '',
@@ -146,11 +156,13 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
   const salesFilter = scope.allLocations ? '' : (scope.locationIds.length ? ` AND f.location_id IN (${scope.locationIds.map(() => '?').join(',')})` : ' AND 1=0')
   const trends = await db.query(`SELECT sk.code AS sku,l.name AS location,l.id AS location_id,
       SUM(CASE WHEN f.occurred_at>=? THEN f.amount ELSE 0 END) AS current_amount,
-      SUM(CASE WHEN f.occurred_at<? THEN f.amount ELSE 0 END) AS previous_amount
+      SUM(CASE WHEN f.occurred_at<? THEN f.amount ELSE 0 END) AS previous_amount,
+      SUM(CASE WHEN f.occurred_at>=? THEN f.quantity ELSE 0 END) AS current_qty,
+      SUM(CASE WHEN f.occurred_at<? THEN f.quantity ELSE 0 END) AS previous_qty
     FROM sales_facts f JOIN skus sk ON sk.id=f.sku_id JOIN locations l ON l.id=f.location_id
     WHERE f.tenant_id=? AND f.occurred_at>=?${salesFilter}
     GROUP BY f.sku_id,f.location_id ORDER BY current_amount ASC LIMIT 8`,
-  [currentFrom, currentFrom, user.tenantId, previousFrom, ...(scope.allLocations ? [] : scope.locationIds)])
+  [currentFrom, currentFrom, currentFrom, currentFrom, user.tenantId, previousFrom, ...(scope.allLocations ? [] : scope.locationIds)])
   for (const row of trends) {
     const current = Number(row.current_amount || 0)
     const previous = Number(row.previous_amount || 0)
@@ -159,9 +171,11 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
       id: `demand:${String(row.location_id)}:${String(row.sku)}`,
       kind: 'demand',
       title: `${String(row.sku)} 动销趋势异常`,
-      signal: `${String(row.location)} 近 7 日 ￥${current}，前 7 日 ￥${previous}`,
-      prediction: rate < -0.1 ? '按当前趋势，未来一周该 SKU 可能持续走低' : '销售走强，未来一周可能出现备货缺口',
-      suggestion: rate < -0.1 ? '复核陈列与促销，再决定是否调价' : '核对在途库存并提前补货',
+      signal: user.amountPermission
+        ? `${String(row.location)} 近 7 日 ${money(current)}，前 7 日 ${money(previous)}。`
+        : `${String(row.location)} 近 7 日售出 ${Math.round(Number(row.current_qty || 0))} 件，前 7 日 ${Math.round(Number(row.previous_qty || 0))} 件。`,
+      prediction: rate < -0.1 ? '按当前趋势，未来一周该 SKU 动销可能持续走低。' : '销售走强，未来一周可能出现备货缺口。',
+      suggestion: rate < -0.1 ? '建议复核陈列与促销，再决定是否调价。' : '建议核对在途库存并提前补货。',
       confidence: 0.64,
       priority: rate < -0.1 ? 'mid' : 'low',
       locationId: String(row.location_id),
@@ -182,9 +196,9 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
       id: `coverage:${String(row.location_id)}`,
       kind: 'coverage',
       title: `${String(row.location)} 库存结构待优化`,
-      signal: `在架 ${Number(row.skus || 0)} 个 SKU，其中 ${Number(row.low_count || 0)} 个低于安全库存`,
-      prediction: '结构失衡可能影响后续补货效率与门店履约',
-      suggestion: '先做只读复核，再生成调拨 / 补货草稿等待授权',
+      signal: `在架 ${Number(row.skus || 0)} 个 SKU，其中 ${Number(row.low_count || 0)} 个低于安全库存。`,
+      prediction: '结构失衡可能影响补货效率与门店履约，建议关注低库存 SKU。',
+      suggestion: '建议先做只读复核，再生成调拨 / 补货草稿等待授权。',
       confidence: 0.58,
       priority: Number(row.low_count || 0) > 1 ? 'mid' : 'low',
       locationId: String(row.location_id),

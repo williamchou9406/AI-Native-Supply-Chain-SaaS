@@ -1,17 +1,24 @@
 import { useState } from 'react'
 import Win, { SectionHead } from '../components/Win'
-import { sceneInfo, plans } from '../mock/playbook'
+import { useCatalog } from '../api/useCatalog'
+import { useAgentStore } from '../store/agent'
 
-const scenes = ['首开日','节假日','双十一','圣诞节','元旦','突发抢购']
+const scenes = ['首开日', '节假日', '双十一', '圣诞节', '元旦', '突发抢购']
 
 export default function PlaybookPage() {
+  const { data, error, loading } = useCatalog()
   const [scene, setScene] = useState('双十一')
   const [open, setOpen] = useState<number[]>([])
-  const info = sceneInfo[scene]
+  const send = useAgentStore((s) => s.send)
+
+  if (loading) return <div className="card">正在加载预案数据…</div>
+  if (error || !data) return <div className="card">预案数据加载失败：{error || '未知错误'}</div>
+
+  const info = data.sceneInfo[scene] || data.sceneInfo['双十一']
 
   return (
     <>
-      <SectionHead kicker="Playbook · 重大流量预案中心" title={<>重大流量，<span className="grad">有备而来</span></>} desc="4S店 / 餐饮连锁 / 洗衣店 / 商超等供应链+门店场景，在首开日、节假日、大促等峰值时段的六大预案" />
+      <SectionHead kicker="预案 · 重大流量中心" title={<>重大流量，<span className="grad">有备而来</span></>} desc="汽车门店 / 餐饮连锁 / 洗衣店 / 商超等供应链与门店场景，在首开日、节假日、大促等峰值时段的六大预案" />
       <Win url="app.supply-ai.cn / playbooks">
         <div style={{ padding: 22 }}>
           <div className="scenario-bar">
@@ -30,7 +37,7 @@ export default function PlaybookPage() {
             </div>
           </div>
           <div className="grid-3">
-            {plans.map((p, i) => (
+            {data.plans.map((p, i) => (
               <div key={p[0]} className="card plan-card" onClick={() => setOpen((o) => o.includes(i) ? o.filter((x) => x !== i) : [...o, i])}>
                 <div className="ptop"><div className="pid" style={{ background: p[2] }}>{p[0]}</div><h4>{p[1]}</h4></div>
                 <div className="pd">{p[3]}</div>
@@ -40,9 +47,9 @@ export default function PlaybookPage() {
             ))}
           </div>
           <div style={{ marginTop: 16, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button className="btn" style={{ width: 'auto', padding: '0 24px' }}>✦ 让 AI 指挥执行预案</button>
-            <button className="chip" style={{ cursor: 'pointer', border: 0, padding: '12px 18px' }} onClick={() => window.alert('已进入预案演练模式（演示）')}>▶ 预案演练</button>
-            <button className="chip" style={{ cursor: 'pointer', border: 0, padding: '12px 18px' }} onClick={() => window.alert('已打开战时指挥大屏（演示）')}>▦ 战时指挥大屏</button>
+            <button className="btn" style={{ width: 'auto', padding: '0 24px' }} onClick={() => send(`请为「${scene}」生成执行方案，写操作先给我确认。`)}>✦ 让 AI 生成执行方案</button>
+            <button className="chip" disabled title="预案演练将在连接演练环境后开放" style={{ padding: '12px 18px', opacity: 0.6 }}>▶ 预案演练（待接入）</button>
+            <button className="chip" disabled title="战时指挥大屏将在接入实时看板后开放" style={{ padding: '12px 18px', opacity: 0.6 }}>▦ 战时指挥大屏（待接入）</button>
           </div>
         </div>
       </Win>

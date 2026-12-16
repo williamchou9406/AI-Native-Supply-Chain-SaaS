@@ -40,16 +40,38 @@ function fieldMatches(expression: string, value: number) {
 export function matches(cron: string, date: Date) {
   const fields = cron.trim().split(/\s+/)
   if (fields.length < 5) return false
+  const domRestricted = fields[2] !== '*'
+  const dowRestricted = fields[4] !== '*'
+  const domMatches = fieldMatches(fields[2], date.getDate())
+  const dowMatches = fieldMatches(fields[4], date.getDay())
+  const dayMatches = domRestricted && dowRestricted ? (domMatches || dowMatches) : (domMatches && dowMatches)
   return fieldMatches(fields[0], date.getMinutes())
     && fieldMatches(fields[1], date.getHours())
-    && fieldMatches(fields[2], date.getDate())
+    && dayMatches
     && fieldMatches(fields[3], date.getMonth() + 1)
-    && fieldMatches(fields[4], date.getDay())
 }
 
 const lastRun = new Map<string, string>()
 
+export async function acquireLock(jobName: string, owner: string) {
+  const now = Date.now()
+  await db.execute(
+    `INSERT INTO job_locks(job_name,owner,expires_at) VALUES(?,?,?)
+     ON CONFLICT(job_name) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at
+     WHERE job_locks.expires_at <= ?`,
+    [jobName, owner, new Date(now + config.jobLockTtlMinutes * 60_000).toISOString(), new Date(now).toISOString()],
+  )
+  const rows = await db.query<{ owner: string }>('SELECT owner FROM job_locks WHERE job_name=?', [jobName])
+  return rows[0]?.owner === owner
+}
+
+export async function releaseLock(jobName: string, owner: string) {
+  await db.execute('DELETE FROM job_locks WHERE job_name=? AND owner=?', [jobName, owner])
+}
+
 async function runJob(job: Job) {
+  const owner = crypto.randomUUID()
+  if (!await acquireLock(job.name, owner)) return 0
   const startedAt = new Date().toISOString()
   const runId = crypto.randomUUID()
   await db.execute('INSERT INTO scheduled_job_runs(id,job_name,status,processed,started_at) VALUES(?,?,?,?,?)',
@@ -63,6 +85,8 @@ async function runJob(job: Job) {
     console.error(`任务 ${job.name} 执行失败`, message)
     await db.execute('UPDATE scheduled_job_runs SET status=?,error=?,finished_at=? WHERE id=?', ['failed', message, new Date().toISOString(), runId])
     return 0
+  } finally {
+    await releaseLock(job.name, owner)
   }
 }
 

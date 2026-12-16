@@ -26,7 +26,7 @@ export default function AvatarConfigPanel() {
     <div ref={dialogRef} className="avatar-overlay" role="dialog" aria-modal="true" aria-label="数字人设定">
       <div className="avatar-dialog glass">
         <div className="avatar-dialog-head">
-          <div><span className="kicker">DIGITAL HUMAN · DIY</span><h2>设定你的数字人伙伴</h2></div>
+          <div><span className="kicker">数字人 · 自定义形象</span><h2>设定你的数字人伙伴</h2></div>
           <button className="chip" onClick={() => setConfigOpen(false)}>关闭</button>
         </div>
         <div className="avatar-config-body">
@@ -80,7 +80,7 @@ export default function AvatarConfigPanel() {
 function AvatarPreview({ config }: { config: import('../../types').AvatarConfig }) {
   return (
     <div className="avatar-preview-card" style={{ background: `radial-gradient(circle at 50% 35%, ${config.primaryColor}44, #1b1638 70%)` }}>
-      <AvatarCanvas config={config} state="idle" height={188} />
+      <AvatarCanvas config={config} state="idle" height={188} interactive />
     </div>
   )
 }

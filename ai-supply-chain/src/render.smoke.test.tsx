@@ -52,6 +52,11 @@ describe('页面渲染冒烟测试（捕获运行时崩溃）', () => {
       expect(container.innerHTML.length, `页面 ${s} 不应空白`).toBeGreaterThan(50)
       expect(container.textContent, `页面 ${s} 不应显示错误边界`).not.toContain('页面暂时无法显示')
     }
+    await act(async () => { useUIStore.getState().setScreen('home') })
+    expect(container.textContent).toContain('你好，张敏')
+    expect(container.textContent).toContain('十大预测卡')
+    await act(async () => { useUIStore.getState().setScreen('login') })
+    expect(container.textContent).toContain('欢迎回来')
     console.error = origError
     expect(errors, `渲染错误:\n${errors.join('\n')}`).toEqual([])
   })

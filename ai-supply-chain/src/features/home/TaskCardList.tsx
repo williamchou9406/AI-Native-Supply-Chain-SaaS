@@ -1,4 +1,5 @@
-import { ArrowUpRight, Check, Loader2, RotateCcw, Sparkles } from 'lucide-react'
+import type { KeyboardEvent, MouseEvent } from 'react'
+import { ArrowUpRight, Check, Loader2, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react'
 import { useAgentStore } from '../../store/agent'
 import type { AgentTaskCard, TaskCardPriority } from '../../types'
 
@@ -14,11 +15,30 @@ const statusLabel: Record<AgentTaskCard['status'], string> = {
 
 export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
   const runTaskCard = useAgentStore((s) => s.runTaskCard)
+  const retryTaskCard = useAgentStore((s) => s.retryTaskCard)
+  const confirm = useAgentStore((s) => s.confirm)
   const thinking = useAgentStore((s) => s.thinking)
   const sorted = [...cards].sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority])
   const urgent = sorted.filter((c) => c.priority === 'urgent').length
   const high = sorted.filter((c) => c.priority === 'high').length
   const done = sorted.filter((c) => c.status === 'done').length
+
+  const handleCardClick = (card: AgentTaskCard) => {
+    if (thinking || card.status === 'running' || card.status === 'awaiting_confirm' || card.status === 'done') return
+    runTaskCard(card)
+  }
+
+  const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>, card: AgentTaskCard) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return
+    event.preventDefault()
+    handleCardClick(card)
+  }
+
+  const handleConfirm = (event: MouseEvent<HTMLButtonElement>, card: AgentTaskCard) => {
+    event.stopPropagation()
+    if (card.confirmationId) confirm(card.confirmationId)
+    else retryTaskCard(card)
+  }
 
   return (
     <section className="task-deck" aria-label="今日任务卡清单">
@@ -31,15 +51,16 @@ export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
       </header>
       <div className="task-card-grid">
         {sorted.map((card, index) => {
-          const busy = thinking || card.status === 'running' || card.status === 'awaiting_confirm' || card.status === 'done'
+          const interactive = !thinking && card.status !== 'running' && card.status !== 'awaiting_confirm' && card.status !== 'done'
           return (
-            <button
+            <div
               key={card.id}
-              type="button"
               data-kind={card.kind}
-              className={`task-card priority-${card.priority} status-${card.status}`}
-              disabled={busy}
-              onClick={() => runTaskCard(card)}
+              role="button"
+              tabIndex={interactive ? 0 : -1}
+              className={`task-card priority-${card.priority} status-${card.status} ${interactive ? '' : 'static'}`}
+              onClick={() => handleCardClick(card)}
+              onKeyDown={(event) => handleCardKeyDown(event, card)}
               aria-label={`${card.priorityLabel} ${card.title}，${statusLabel[card.status]}`}
             >
               <div className="task-card-top">
@@ -54,6 +75,18 @@ export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
                 <strong>{card.suggestion}</strong>
               </div>
               {card.impact && <small className="task-impact">{card.impact}</small>}
+              {card.status === 'awaiting_confirm' && (
+                <button
+                  type="button"
+                  className="task-confirm-btn"
+                  disabled={thinking}
+                  onClick={(event) => handleConfirm(event, card)}
+                  title={card.confirmationId ? '授权后执行写操作' : '授权令牌已失效，点击重新分析并获取新令牌'}
+                >
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  {card.confirmationId ? '授权执行' : '重新分析'}
+                </button>
+              )}
               <div className="task-card-foot">
                 <span>{card.source}</span>
                 <em>
@@ -64,7 +97,7 @@ export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
                   {statusLabel[card.status]}
                 </em>
               </div>
-            </button>
+            </div>
           )
         })}
       </div>

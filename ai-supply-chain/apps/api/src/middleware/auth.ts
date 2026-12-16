@@ -19,7 +19,7 @@ export interface AuthUser {
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
-    interface Request { user?: AuthUser }
+    interface Request { user?: AuthUser; tokenJti?: string }
   }
 }
 
@@ -47,6 +47,13 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
   }
   try {
     const payload = jwt.verify(header.slice(7), config.jwtSecret, { issuer: ISSUER, audience: AUDIENCE }) as jwt.JwtPayload
+    const jti = typeof payload.jti === 'string' ? payload.jti : ''
+    if (jti) {
+      const revoked = await db.query('SELECT jti FROM revoked_tokens WHERE jti=?', [jti])
+      if (revoked.length) {
+        res.status(401).json({ code: 401, message: '凭证已撤销，请重新登录' }); return
+      }
+    }
     if (!payload.sub || typeof payload.tenantId !== 'string' || typeof payload.role !== 'string'
       || typeof payload.scope !== 'string' || typeof payload.amountPermission !== 'boolean') {
       res.status(401).json({ code: 401, message: '凭证声明无效' })
@@ -68,6 +75,7 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
       return
     }
     req.user = current
+    req.tokenJti = jti
     next()
   } catch (e) {
     console.error('Token 校验失败', e)
@@ -91,11 +99,23 @@ export function canConfirmCrossStore(user: AuthUser): boolean {
   return ['城市经理', '供应链计划', '系统管理员'].includes(user.role)
 }
 
-/** 从数据库加载用户（按登录账号 username 或姓名 name 查找） */
+export async function cleanupRevokedTokens() {
+  await db.execute('DELETE FROM revoked_tokens WHERE expires_at <= ?', [new Date().toISOString()])
+}
+
+export function permissionsFor(user: Pick<AuthUser, 'role' | 'amountPermission'>): string[] {
+  return [
+    'read:scoped',
+    user.amountPermission ? 'read:finance' : 'no:finance',
+    user.role === '店长' ? 'write:own_store' : 'write:scoped',
+  ].filter((permission) => !permission.startsWith('no:'))
+}
+
+/** 从数据库加载用户：只按唯一登录账号查找，避免姓名撞号造成跨租户混淆。 */
 export async function findUserByName(identifier: string): Promise<(AuthUser & { password: string }) | null> {
   const rows = await db.query(
-    'SELECT id,tenant_id,name,role,scope,password FROM users WHERE username=? OR name=? LIMIT 1',
-    [identifier, identifier],
+    'SELECT id,tenant_id,name,role,scope,password,amount_permission FROM users WHERE username=? LIMIT 1',
+    [identifier],
   )
   if (rows.length === 0) return null
   const r = rows[0]

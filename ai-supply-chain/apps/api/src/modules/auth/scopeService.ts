@@ -29,9 +29,16 @@ export async function resolveScope(user: AuthUser): Promise<ScopeInfo> {
   if (user.role === '系统管理员' || user.role === '供应链计划' || /全租户|全市/.test(scope)) return all(rows)
 
   if (user.role === '城市经理') {
-    const city = scope.match(/([\u4e00-\u9fa5]{2})市|本城/)
-    const matched = rows.filter((r) => (city && city[1] ? r.name.includes(city[1]) : /杭州|宁波|前置仓|仓/.test(r.name)))
-    return pick(matched.length ? matched : rows)
+    const cities = [...scope.matchAll(/([\u4e00-\u9fa5]{2})市/g)].map((m) => m[1])
+    // 城市边界必须显式声明；无法解析时返回空边界，绝不退化为全部场地。
+    if (!cities.length) return pick([])
+    const includesCity = (row: LocationRow) => cities.some((city) => row.name.includes(city))
+    const matched = rows.filter((row) =>
+      includesCity(row)
+      || (scope.includes('前置仓') && row.type === 'front' && includesCity(row))
+      || (scope.includes('区域仓') && row.type === 'warehouse' && includesCity(row)),
+    )
+    return pick(matched)
   }
 
   const normalize = (value: string) => value.replace(/\s+/g, '')

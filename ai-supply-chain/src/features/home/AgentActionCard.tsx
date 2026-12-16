@@ -1,4 +1,6 @@
-import type { AgentMessage } from '../../types'
+import { ArrowUpRight } from 'lucide-react'
+import type { AgentMessage, ScreenId } from '../../types'
+import { useUIStore } from '../../store/ui'
 
 interface Props {
   message: AgentMessage
@@ -6,8 +8,16 @@ interface Props {
   confirming?: boolean
 }
 
+const planStatusLabel: Record<string, string> = { draft: '草稿', executing: '执行中', done: '已完成' }
+
+function cleanResult(result?: string) {
+  if (!result) return ''
+  return result.replace(/[（(]?synthetic[）)]?/gi, '').replace(/\s+/g, ' ').trim()
+}
+
 export function AgentActionCard({ message, onConfirm, confirming }: Props) {
-  const hasContent = !!message.reasoning?.length || !!message.toolCalls?.length || !!message.confirmation || !!message.plans?.length
+  const setScreen = useUIStore((s) => s.setScreen)
+  const hasContent = !!message.reasoning?.length || !!message.confirmation || !!message.plans?.length
   if (!hasContent) return null
 
   return (
@@ -18,17 +28,9 @@ export function AgentActionCard({ message, onConfirm, confirming }: Props) {
           <ol>{message.reasoning.map((step, i) => <li key={i}>{step}</li>)}</ol>
         </div>
       )}
-      {message.toolCalls?.map((call) => (
-        <div key={call.id} className="tool-row">
-          <span className={`tool-risk ${call.risk}`}>{call.risk}</span>
-          <b>{call.name}</b>
-          <span>{call.argsSummary}</span>
-          <em>{call.status}</em>
-        </div>
-      ))}
       {message.plans?.map((plan) => (
         <div key={plan.planId} className="plan-block">
-          <div className="plan-title">{plan.scenario} <span className="chip">{plan.status}</span></div>
+          <div className="plan-title">{plan.scenario} <span className="chip">{planStatusLabel[plan.status] || plan.status}</span></div>
           {plan.items.map((item) => (
             <div key={item.id} className="plan-item">
               <div className="plan-item-head">
@@ -38,7 +40,12 @@ export function AgentActionCard({ message, onConfirm, confirming }: Props) {
               <div className="plan-progress-track" role="progressbar" aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}>
                 <i className={item.status} style={{ width: `${item.progress}%` }} />
               </div>
-              <small>{item.status === 'manual_required' ? '需人工处理' : item.result}</small>
+              <small>{item.status === 'manual_required' ? '需人工处理' : cleanResult(item.result)}</small>
+              {item.screen && (
+                <button type="button" className="plan-nav-btn" onClick={() => setScreen(item.screen as ScreenId)}>
+                  {item.navLabel || '前往处理'} <ArrowUpRight size={12} aria-hidden="true" />
+                </button>
+              )}
             </div>
           ))}
         </div>

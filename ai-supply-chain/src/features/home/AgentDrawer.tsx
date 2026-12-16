@@ -5,6 +5,10 @@ import { useAvatarStore } from '../../store/avatar'
 import { AvatarCanvas } from '../avatar/AvatarCanvas'
 import AgentChatPanel from './AgentChatPanel'
 
+const stateLabel: Record<string, string> = {
+  idle: '待命', listening: '聆听中', thinking: '思考中', executing: '执行中', error: '异常',
+}
+
 export default function AgentDrawer() {
   const drawerOpen = useAgentStore((s) => s.drawerOpen)
   const setDrawerOpen = useAgentStore((s) => s.setDrawerOpen)
@@ -21,7 +25,7 @@ export default function AgentDrawer() {
         <div className="agent-drawer-head">
           <div className="agent-drawer-identity">
             <AvatarCanvas config={config} state={humanState} height={56} />
-            <div><span className="kicker">AI AGENT · 全局入口</span><b>{config.name}</b><small>状态：{humanState}</small></div>
+            <div><span className="kicker">智能体 · 全局入口</span><b>{config.name}</b><small>状态：{stateLabel[humanState] || '待命'}</small></div>
           </div>
           <button className="chip" onClick={() => setDrawerOpen(false)}>收起</button>
         </div>

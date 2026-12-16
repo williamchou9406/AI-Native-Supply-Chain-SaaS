@@ -4,16 +4,17 @@ import { z } from 'zod'
 import { ok, fail } from '../http'
 import { rateLimit } from '../middleware/rateLimit'
 import { config } from '../config'
-import { findUserByName, signToken, authMiddleware, type AuthUser } from '../middleware/auth'
+import { findUserByName, signToken, authMiddleware, permissionsFor, type AuthUser } from '../middleware/auth'
 import { db } from '../db'
 import { resolveScope } from '../modules/auth/scopeService'
 
 export const authRouter = Router()
 
 const loginSchema = z.object({
-  name: z.string().min(1, '请输入账号'),
+  username: z.string().min(1).optional(),
+  name: z.string().min(1).optional(),
   password: z.string().min(1, '请输入密码'),
-})
+}).refine((data) => !!data.username || !!data.name, { message: '请输入账号' })
 
 const registerSchema = z.object({
   username: z.string().min(3, '账号至少 3 个字符').max(30, '账号最多 30 个字符').regex(/^[a-zA-Z0-9_]+$/, '账号仅支持字母、数字、下划线'),
@@ -26,7 +27,7 @@ authRouter.post('/login', rateLimit('login', config.rateLimit.loginMax, 15 * 60_
   const parsed = loginSchema.safeParse(req.body)
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
 
-  const user = await findUserByName(parsed.data.name)
+  const user = await findUserByName(parsed.data.username || parsed.data.name!)
   if (!user || !bcrypt.compareSync(parsed.data.password, user.password)) {
     fail(res, 401, '用户名或密码错误'); return
   }
@@ -43,13 +44,18 @@ authRouter.post('/login', rateLimit('login', config.rateLimit.loginMax, 15 * 60_
       allLocations: scope.allLocations,
       allowedLocations: scope.locationNames,
       allowedLocationIds: scope.locationIds,
-      permissions: [
-        'read:scoped',
-        authUser.amountPermission ? 'read:finance' : 'no:finance',
-        authUser.role === '店长' ? 'write:own_store' : 'write:scoped',
-      ].filter((p) => !p.startsWith('no:')),
+      permissions: permissionsFor(authUser),
     },
   })
+})
+
+authRouter.post('/logout', authMiddleware, async (req, res) => {
+  if (req.tokenJti) {
+    const now = Date.now()
+    await db.execute('INSERT INTO revoked_tokens(jti,expires_at,revoked_at) VALUES(?,?,?) ON CONFLICT(jti) DO NOTHING',
+      [req.tokenJti, new Date(now + 8 * 60 * 60_000).toISOString(), new Date(now).toISOString()])
+  }
+  ok(res, { loggedOut: true })
 })
 
 authRouter.post('/register', rateLimit('register', config.rateLimit.registerMax, 60 * 60_000), async (req, res) => {
@@ -86,10 +92,6 @@ authRouter.get('/me', authMiddleware, async (req, res) => {
     allLocations: scope.allLocations,
     allowedLocations: scope.locationNames,
     allowedLocationIds: scope.locationIds,
-    permissions: [
-      'read:scoped',
-      req.user!.amountPermission ? 'read:finance' : 'no:finance',
-      req.user!.role === '店长' ? 'write:own_store' : 'write:scoped',
-    ].filter((p) => !p.startsWith('no:')),
+    permissions: permissionsFor(req.user!),
   })
 })

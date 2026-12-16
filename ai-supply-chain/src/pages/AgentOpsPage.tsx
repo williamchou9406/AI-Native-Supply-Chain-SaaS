@@ -11,7 +11,7 @@ export default function AgentOpsPage() {
   const isAdmin = user?.role === '系统管理员'
   return (
     <>
-      <SectionHead kicker="Agent Ops · 运维" title={<>定时分析<span className="grad">可控可追溯</span></>} desc="0 点行为记忆、1:30 全盘分析；支持管理员手动触发。" />
+      <SectionHead kicker="智能体 · 运维" title={<>定时分析<span className="grad">可控可追溯</span></>} desc="0 点行为记忆、1:30 全盘分析；支持管理员手动触发。" />
       <Win url="app.supply-ai.cn / agent-ops">
         <div className="agent-page-stack">
           <div className="card">

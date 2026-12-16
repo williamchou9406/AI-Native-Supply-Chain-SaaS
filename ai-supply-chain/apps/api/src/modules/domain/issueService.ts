@@ -1,5 +1,6 @@
 import { db } from '../../db'
 import { audit } from '../audit/auditService'
+import { resolveScope, withinScope } from '../auth/scopeService'
 import { canConfirmCrossStore, type AuthUser } from '../../middleware/auth'
 
 export interface IssueRow {
@@ -30,6 +31,10 @@ export async function listSolutions(issueId: string, limit = 3) {
 export async function confirmIssue(user: AuthUser, issueId: string, solutionId: string, action: 'confirm' | 'reject') {
   const issue = await getIssue(user.tenantId, issueId)
   if (!issue) return { ok: false as const, code: 404, message: '预警不存在或无权访问' }
+  const scope = await resolveScope(user)
+  if (!withinScope(scope, issue.location_id)) {
+    return { ok: false as const, code: 403, message: '超出当前数据权限范围' }
+  }
   const solRows = await db.query('SELECT * FROM solutions WHERE id=? AND issue_id=?', [solutionId, issueId])
   if (!solRows.length) return { ok: false as const, code: 404, message: '方案不存在或不属于该预警' }
   const quantities = JSON.parse(solRows[0].quantities as string) as { from?: string; to?: string }[]
@@ -37,20 +42,33 @@ export async function confirmIssue(user: AuthUser, issueId: string, solutionId: 
   if (crossStore && !canConfirmCrossStore(user)) return { ok: false as const, code: 403, message: '跨店调货需城市经理 / 供应链计划 / 管理员权限' }
   const now = new Date().toISOString()
   if (action === 'reject') {
-    await db.execute('UPDATE issues SET status=? WHERE id=?', ['rejected', issueId])
+    const generated = await db.query<{ id: string }>('SELECT id FROM tasks WHERE issue_id=? AND tenant_id=?', [issueId, user.tenantId])
+    if (generated.length) return { ok: false as const, code: 400, message: '该预警已生成任务，驳回前请先撤销任务' }
+    await db.execute('UPDATE issues SET status=? WHERE id=? AND tenant_id=?', ['rejected', issueId, user.tenantId])
     await audit(user, 'issue.reject', issueId)
-    return { ok: true as const, status: 'rejected' }
+    return { ok: true as const, status: 'rejected' as const }
   }
-  const existing = await db.query('SELECT id FROM tasks WHERE issue_id=?', [issueId])
+  const existing = await db.query<{ id: string }>('SELECT id FROM tasks WHERE issue_id=? AND tenant_id=?', [issueId, user.tenantId])
   if (existing.length) {
-    return { ok: true as const, status: 'confirmed', taskGenerated: false, taskId: String(existing[0].id) }
+    return { ok: true as const, status: 'confirmed' as const, taskGenerated: false, taskId: String(existing[0].id) }
   }
   const taskId = crypto.randomUUID()
-  await db.transaction(async (tx) => {
-    await tx.execute(`INSERT INTO tasks(id,tenant_id,issue_id,solution_id,status,approver_id,approver_name,created_at,updated_at,receipt_refs)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`, [taskId, user.tenantId, issueId, solutionId, 'approved', user.id, user.name, now, now, '[]'])
-    await tx.execute('UPDATE issues SET status=? WHERE id=?', ['confirmed', issueId])
-  })
+  try {
+    await db.transaction(async (tx) => {
+      await tx.execute(`INSERT INTO tasks(id,tenant_id,issue_id,solution_id,status,approver_id,approver_name,created_at,updated_at,receipt_refs)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`, [taskId, user.tenantId, issueId, solutionId, 'approved', user.id, user.name, now, now, '[]'])
+      await tx.execute('UPDATE issues SET status=? WHERE id=? AND tenant_id=?', ['confirmed', issueId, user.tenantId])
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (/UNIQUE constraint failed|duplicate key value/i.test(message)) {
+      const rows = await db.query<{ id: string }>('SELECT id FROM tasks WHERE issue_id=? AND tenant_id=?', [issueId, user.tenantId])
+      if (rows.length) {
+        return { ok: true as const, status: 'confirmed' as const, taskGenerated: false, taskId: String(rows[0].id) }
+      }
+    }
+    throw error
+  }
   await audit(user, 'issue.confirm', `${issueId}/${solutionId}`)
-  return { ok: true as const, status: 'confirmed', taskGenerated: true, taskId }
+  return { ok: true as const, status: 'confirmed' as const, taskGenerated: true, taskId }
 }

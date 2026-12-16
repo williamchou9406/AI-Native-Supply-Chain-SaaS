@@ -95,6 +95,7 @@ export interface AgentTaskCard {
   source: string
   prompt: string
   status: TaskCardStatus
+  confirmationId?: string
 }
 
 export interface AgentMessage {
@@ -128,5 +129,5 @@ export interface PlanView {
   planId: string
   scenario: string
   status: string
-  items: { id: string; title: string; action: string; risk: string; status: string; progress: number; result?: string }[]
+  items: { id: string; title: string; action: string; risk: string; status: string; progress: number; result?: string; screen?: ScreenId; navLabel?: string }[]
 }

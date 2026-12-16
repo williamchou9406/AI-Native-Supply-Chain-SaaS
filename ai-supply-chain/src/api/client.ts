@@ -31,6 +31,14 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   const json = await res.json() as ApiEnvelope<T> & { message?: string }
   if (!res.ok || json.code !== 0) {
     console.error(`API 错误 ${path}:`, json.message)
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      clearToken()
+      storage().removeItem('supply_user')
+      storage().removeItem('supply_screen')
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('auth:unauthorized', { detail: json.message || '登录状态已失效' }))
+      }
+    }
     throw new Error(json.message || `请求失败 (${res.status})`)
   }
   return json.data
@@ -49,6 +57,7 @@ export async function confirmAgentAction<T>(confirmationId: string) {
 }
 export async function getBriefing<T>() { return api<T>('/api/reports/briefing') }
 export async function getCurrentUser<T>() { return api<T>('/api/auth/me') }
+export async function logoutRequest() { return api<{ loggedOut: boolean }>('/api/auth/logout', { method: 'POST' }) }
 export async function getFinanceSummary<T>(period: 'day' | 'week' | 'month' = 'day') {
   return api<T>(`/api/reports/finance?period=${period}`)
 }
@@ -81,6 +90,21 @@ export function subscribePlan<T>(planId: string, onEvent: (payload: T) => void) 
     }
   })().catch((e) => { if (!controller.signal.aborted) console.error('进度订阅中断', e) })
   return { close: () => controller.abort() }
+}
+
+export interface AdminUser {
+  id: string; username: string | null; name: string; role: string; scope: string
+  amountPermission: boolean; permissions: string[]
+  allLocations: boolean; allowedLocations: string[]
+}
+
+export interface UserPermissionUpdate {
+  role: string; scope: string; amountPermission: boolean
+}
+
+export function getAdminUsers<T = AdminUser[]>() { return api<T>('/api/admin/users') }
+export function updateUserPermissions<T = AdminUser>(id: string, body: UserPermissionUpdate) {
+  return api<T>(`/api/admin/users/${encodeURIComponent(id)}/permissions`, { method: 'PATCH', body })
 }
 
 export function setToken(token: string) { storage().setItem('supply_token', token) }

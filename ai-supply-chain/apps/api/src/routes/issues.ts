@@ -3,9 +3,8 @@ import type { Request, Response } from 'express'
 import { z } from 'zod'
 import { db } from '../db'
 import { ok, fail } from '../http'
-import { authMiddleware, canConfirmCrossStore } from '../middleware/auth'
-import { audit } from '../modules/audit/auditService'
-import { getIssue, listIssues } from '../modules/domain/issueService'
+import { authMiddleware } from '../middleware/auth'
+import { confirmIssue, getIssue, listIssues } from '../modules/domain/issueService'
 import { resolveScope, withinScope } from '../modules/auth/scopeService'
 
 export const issuesRouter = Router()
@@ -60,31 +59,10 @@ issuesRouter.post('/:id/confirm', async (req, res) => {
   const parsed = confirmSchema.safeParse(req.body)
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
 
-  const issueRows = await db.query('SELECT * FROM issues WHERE id=? AND tenant_id=?', [req.params.id, req.user!.tenantId])
-  if (issueRows.length === 0) { fail(res, 404, '预警不存在'); return }
-  const scope = await resolveScope(req.user!)
-  if (!withinScope(scope, String(issueRows[0].location_id))) { fail(res, 403, '超出当前数据权限范围'); return }
-
-  // ABAC：跨店调货（方案含 from≠to）要求城市经理及以上；方案必须归属当前预警
-  const solRows = await db.query('SELECT * FROM solutions WHERE id=? AND issue_id=?', [parsed.data.solutionId, req.params.id])
-  if (solRows.length === 0) { fail(res, 404, '方案不存在或不属于该预警'); return }
-  const quantities = JSON.parse(solRows[0].quantities as string) as { from: string; to: string }[]
-  const crossStore = quantities.some((q) => q.from !== q.to && q.from)
-  if (crossStore && !canConfirmCrossStore(req.user!)) {
-    fail(res, 403, '跨店调货需城市经理 / 供应链计划 / 管理员权限'); return
-  }
-
-  if (parsed.data.action === 'reject') {
-    await db.execute('UPDATE issues SET status=? WHERE id=?', ['rejected', req.params.id])
-    await audit(req.user!, 'issue.reject', req.params.id)
-    ok(res, { status: 'rejected' }); return
-  }
-
-  const now = new Date().toISOString()
-  await db.execute(`INSERT INTO tasks(id,tenant_id,issue_id,solution_id,status,approver_id,approver_name,created_at,updated_at,receipt_refs)
-    VALUES(?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), req.user!.tenantId, req.params.id, parsed.data.solutionId,
-    'approved', req.user!.id, req.user!.name, now, now, '[]'])
-  await db.execute('UPDATE issues SET status=? WHERE id=?', ['confirmed', req.params.id])
-  await audit(req.user!, 'issue.confirm', `${req.params.id}/${parsed.data.solutionId}`)
-  ok(res, { status: 'confirmed', taskGenerated: true })
+  const result = await confirmIssue(req.user!, req.params.id as string, parsed.data.solutionId, parsed.data.action)
+  if (!result.ok) { fail(res, result.code, result.message); return }
+  const data = 'taskId' in result
+    ? { status: result.status, taskGenerated: result.taskGenerated, taskId: result.taskId }
+    : { status: result.status }
+  ok(res, data)
 })

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { ScreenId } from '../types'
-import { clearToken, getCurrentUser, getToken } from '../api/client'
+import { clearToken, getCurrentUser, getToken, logoutRequest } from '../api/client'
 import { useAgentStore } from './agent'
 
 type Theme = 'light' | 'dark'
@@ -81,6 +81,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   hydrated: false,
   restoring: false,
   login: (user) => {
+    if (get().currentUser?.id !== user.id) useAgentStore.getState().reset()
     const cached = safeGet(SCREEN_KEY)
     const screen: ScreenId = isScreen(cached) ? cached : 'home'
     const target: ScreenId = screen === 'login' ? 'home' : screen
@@ -89,6 +90,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     set({ currentUser: user, screen: target, hydrated: true })
   },
   logout: () => {
+    void logoutRequest().catch(() => undefined)
     clearToken()
     safeRemove(USER_KEY)
     safeRemove(SCREEN_KEY)
@@ -138,3 +140,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   },
   toggleDock: () => set((s) => ({ dockFolded: !s.dockFolded })),
 }))
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('auth:unauthorized', () => useUIStore.getState().logout())
+}
