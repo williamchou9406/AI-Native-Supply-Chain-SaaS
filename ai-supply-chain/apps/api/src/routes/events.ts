@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ok, fail } from '../http'
 import { authMiddleware } from '../middleware/auth'
 import { listEvents, recordEvent } from '../modules/memory/behaviorEventService'
+import { db } from '../db'
 
 export const eventsRouter = Router()
 eventsRouter.use(authMiddleware)
@@ -22,4 +23,11 @@ eventsRouter.post('/', async (req, res) => {
 
 eventsRouter.get('/', async (req, res) => {
   ok(res, await listEvents(req.user!, 20))
+})
+
+eventsRouter.get('/anomalies', async (req, res) => {
+  ok(res, await db.query(
+    'SELECT kind,detail,status,occurrences,confidence,first_seen,last_seen FROM agent_behavior_anomalies WHERE tenant_id=? AND user_id=? ORDER BY last_seen DESC LIMIT 20',
+    [req.user!.tenantId, req.user!.id],
+  ))
 })

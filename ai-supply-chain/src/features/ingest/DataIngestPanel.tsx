@@ -84,7 +84,7 @@ export default function DataIngestPanel() {
         </div>
         <div>
           <h4 style={{ fontSize: 13, fontWeight: 720, marginBottom: 10 }}>Excel / CSV 导入</h4>
-          <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{ display: 'none' }} onChange={(e) => handleFile(e.target.files?.[0])} />
+          <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{ display: 'none' }} onChange={(e) => { handleFile(e.target.files?.[0]); e.target.value = '' }} />
           <button className="btn ghost" onClick={() => fileRef.current?.click()}>选择文件并导入</button>
           <div className="side-note">字段名自动映射，逐行校验；错误行隔离并给出原因。映射版本 v2.3。</div>
           {batch && (

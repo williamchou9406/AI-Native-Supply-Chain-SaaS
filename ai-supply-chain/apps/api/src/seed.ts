@@ -3,10 +3,20 @@ import { config } from './config'
 
 function id() { return crypto.randomUUID() }
 
+/** 所有种子账号口令均可通过环境变量注入；生产环境强制要求全部设置。 */
+const SEED_PASSWORDS = [
+  process.env.SEED_ADMIN_PASSWORD || 'Admin@123456',
+  process.env.SEED_USER_PASSWORD || 'User@123456',
+  process.env.SEED_MANAGER_PASSWORD || 'demo1234',
+  process.env.SEED_CITY_MANAGER_PASSWORD || 'demo1234',
+  process.env.SEED_PLANNER_PASSWORD || 'demo1234',
+  process.env.SEED_WAREHOUSE_PASSWORD || 'demo1234',
+]
+
 export async function seed() {
   await migrateLegacyScopes()
-  if (config.isProduction && (!process.env.SEED_ADMIN_PASSWORD || !process.env.SEED_USER_PASSWORD)) {
-    throw new Error('生产环境必须设置 SEED_ADMIN_PASSWORD 与 SEED_USER_PASSWORD 才能初始化账号')
+  if (config.isProduction && (SEED_PASSWORDS.some((value) => !value))) {
+    throw new Error('生产环境必须设置全部 SEED_*_PASSWORD 环境变量才能初始化账号')
   }
 
   const existing = await db.query('SELECT id FROM tenants LIMIT 1')
@@ -34,8 +44,8 @@ async function ensureAccounts() {
   const tenantRows = await db.query('SELECT id FROM tenants LIMIT 1')
   const tenantId = tenantRows[0].id as string
   const accounts = [
-    ['admin', '系统管理员', '系统管理员', '全租户 · 连接器 / 映射 / 权限 / 审计', process.env.SEED_ADMIN_PASSWORD || 'Admin@123456'],
-    ['user', '普通用户', '店长', '杭州龙翔桥店 · 只读分析 + 本店调货申请', process.env.SEED_USER_PASSWORD || 'User@123456'],
+    ['admin', '系统管理员', '系统管理员', '全租户 · 连接器 / 映射 / 权限 / 审计', SEED_PASSWORDS[0]],
+    ['user', '普通用户', '店长', '杭州龙翔桥店 · 只读分析 + 本店调货申请', SEED_PASSWORDS[1]],
   ]
   for (const [username, name, role, scope, pwd] of accounts) {
     const exists = await db.query('SELECT id FROM users WHERE username=?', [username])
@@ -52,10 +62,10 @@ async function seedFullDatabase() {
   await db.execute('INSERT INTO tenants(id,name,created_at) VALUES(?,?,?)', [tenantId, 'AI Native 供应链演示租户', new Date().toISOString()])
 
   const users = [
-    ['manager_li', '店长', '李伟', '杭州龙翔桥店 · 本店全量 + 相邻店库存摘要', 'demo1234'],
-    ['city_zhang', '城市经理', '张敏', '杭州市 · 本城门店 + 前置仓 + 区域仓 · 跨店直批', 'demo1234'],
-    ['planner_wang', '供应链计划', '王芳', '全市库存 + 在途 + 供应商可供', 'demo1234'],
-    ['warehouse_chen', '仓库主管', '陈刚', '杭州仓 A · 库位 / 批次 / 月台', 'demo1234'],
+    ['manager_li', '店长', '李伟', '杭州龙翔桥店 · 本店全量 + 相邻店库存摘要', SEED_PASSWORDS[2]],
+    ['city_zhang', '城市经理', '张敏', '杭州市 · 本城门店 + 前置仓 + 区域仓 · 跨店直批', SEED_PASSWORDS[3]],
+    ['planner_wang', '供应链计划', '王芳', '全市库存 + 在途 + 供应商可供', SEED_PASSWORDS[4]],
+    ['warehouse_chen', '仓库主管', '陈刚', '杭州仓 A · 库位 / 批次 / 月台', SEED_PASSWORDS[5]],
   ]
   const bcrypt = await import('bcryptjs')
   for (const [username, role, name, scope, pwd] of users) {
@@ -163,22 +173,24 @@ async function seedFullDatabase() {
 }
 
 async function seedFinanceFacts() {
-  const rows = await db.query('SELECT id FROM sales_facts LIMIT 1')
-  if (rows.length > 0) return
-  const tenants = await db.query('SELECT id FROM tenants LIMIT 1')
-  const locations = await db.query('SELECT id FROM locations LIMIT 3')
-  const skus = await db.query('SELECT id FROM skus LIMIT 3')
-  if (!tenants.length || !locations.length || !skus.length) return
-  const tenantId = tenants[0].id as string
+  const tenants = await db.query('SELECT id FROM tenants')
   const base = Date.now()
   const day = 24 * 60 * 60 * 1000
-  for (let i = 0; i < 30; i++) {
-    for (const [li, loc] of locations.entries()) {
-      for (const [si, sku] of skus.entries()) {
-        const quantity = 18 + ((i * 7 + li * 11 + si * 5) % 40)
-        const amount = Math.round(quantity * (28 + si * 12 + li * 3))
-        await db.execute(`INSERT INTO sales_facts(id,tenant_id,location_id,sku_id,occurred_at,quantity,amount,synthetic)
-          VALUES(?,?,?,?,?,?,?,?)`, [id(), tenantId, loc.id, sku.id, new Date(base - i * day).toISOString(), quantity, amount, 1])
+  for (const tenant of tenants) {
+    const tenantId = tenant.id as string
+    const existing = await db.query('SELECT id FROM sales_facts WHERE tenant_id=? LIMIT 1', [tenantId])
+    if (existing.length) continue
+    const locations = await db.query('SELECT id FROM locations WHERE tenant_id=? LIMIT 3', [tenantId])
+    const skus = await db.query('SELECT id FROM skus WHERE tenant_id=? LIMIT 3', [tenantId])
+    if (!locations.length || !skus.length) continue
+    for (let i = 0; i < 30; i++) {
+      for (const [li, loc] of locations.entries()) {
+        for (const [si, sku] of skus.entries()) {
+          const quantity = 18 + ((i * 7 + li * 11 + si * 5) % 40)
+          const amount = Math.round(quantity * (28 + si * 12 + li * 3))
+          await db.execute(`INSERT INTO sales_facts(id,tenant_id,location_id,sku_id,occurred_at,quantity,amount,synthetic)
+            VALUES(?,?,?,?,?,?,?,?)`, [id(), tenantId, loc.id, sku.id, new Date(base - i * day).toISOString(), quantity, amount, 1])
+        }
       }
     }
   }

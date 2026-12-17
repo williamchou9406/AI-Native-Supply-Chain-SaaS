@@ -25,6 +25,13 @@ export interface PlanItemView {
   result?: string
   screen?: string
   navLabel?: string
+  currentValue?: string
+  suggestion?: string
+  evidence?: string
+  edited?: boolean
+  fieldType?: 'fixed' | 'select' | 'number' | 'text'
+  options?: string[]
+  unit?: string
 }
 
 export interface PlanView {
@@ -40,6 +47,8 @@ export interface PendingConfirmation {
   message: string
   argsSummary: string
   planId?: string
+  stage?: 'plan' | 'execute' | 'revision'
+  checklist?: import('./confirmationService').ConfirmationChecklistItem[]
 }
 
 export interface AgentTurnResponse {

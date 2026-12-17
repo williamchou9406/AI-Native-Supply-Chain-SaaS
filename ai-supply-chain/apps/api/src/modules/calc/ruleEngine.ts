@@ -12,11 +12,12 @@ export interface CalculationResult {
 
 /** 确定性计算：库存、售罄时间、缺口——数值来自规则，不来自大模型。 */
 export function calculateStockout(snapshot: { quantity: number; available: number }, dailyRate: number): CalculationResult {
-  const currentStock = snapshot.available
-  const hoursToStockout = dailyRate > 0 ? Math.round((currentStock / dailyRate) * 24 * 10) / 10 : 999
-  const gap = Math.max(0, Math.ceil(dailyRate * 2 - currentStock))
+  const currentStock = Math.max(0, Number.isFinite(snapshot.available) ? snapshot.available : 0)
+  const safeRate = Number.isFinite(dailyRate) && dailyRate > 0 ? dailyRate : 0
+  const hoursToStockout = safeRate > 0 ? Math.round((currentStock / safeRate) * 24 * 10) / 10 : 999
+  const gap = Math.max(0, Math.ceil(safeRate * 2 - currentStock))
   return {
-    skuId: '', locationId: '', currentStock, dailyConsumption: dailyRate,
+    skuId: '', locationId: '', currentStock, dailyConsumption: safeRate,
     hoursToStockout, gap, ruleVersion: 'v2.3',
   }
 }

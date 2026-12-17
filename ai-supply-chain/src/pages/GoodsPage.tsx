@@ -91,7 +91,8 @@ export default function GoodsPage() {
           <div className="grid-3">
             {items.length === 0 && <div className="card side-note">当前权限范围内没有 {sideUrls[side]} 数据。</div>}
             {items.map((g) => (
-              <div key={g.sku} className="card goods-card" onClick={() => setScreen('logi')}>
+              <div key={g.sku} className="card goods-card" onClick={() => setScreen('logi')}
+                role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setScreen('logi') } }}>
                 <div className="goods-top"><div className="goods-img">{g.icon}</div><div><div className="goods-name">{g.name}</div><div className="goods-sku">{g.sku}</div></div><div className="spacer" /><span className={`st ${g.cl}`}>{g.stat}</span></div>
                 <div className="metric"><span className="k">{side === 'store' ? '在库 / 可用' : side === 'warehouse' ? '在库 / 可用' : '在途 / 进度'}</span><span className="v huo">{g.a} · {g.b}</span></div>
                 <div className="metric"><span className="k">{side === 'logistics' ? 'ETA / 温控' : '锁定 / 在途'}</span><span className={`v ${g.cl}`}>{g.c}</span></div>
@@ -102,7 +103,8 @@ export default function GoodsPage() {
           <div className="card" style={{ marginTop: 16 }}>
             <h3><span className="tag huo-bg">🔄</span>全链路库存口径（同一 SKU 三侧如何动态变化）</h3>
             <div className="flowline">
-              {data.goodsFlow.map((f, i) => <div key={f[1]} className={`step ${f[4]}`} onClick={() => setFlowIdx(i)}><span className="arrow">→</span><div className="si">{f[0]}</div><div className="sn">{f[1]}</div><div className="sd">{f[2]}</div></div>)}
+              {data.goodsFlow.map((f, i) => <div key={f[1]} className={`step ${f[4]}`} onClick={() => setFlowIdx(i)}
+                role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFlowIdx(i) } }}><span className="arrow">→</span><div className="si">{f[0]}</div><div className="sn">{f[1]}</div><div className="sd">{f[2]}</div></div>)}
             </div>
             <div className="step-detail"><b>{flow[1]}</b> · {flow[2]}<br />系统动作：{flow[3]}。AI 在该环节负责感知、诊断与起草，不自动写回业务系统。</div>
             <div className="side-note">门店侧 = 货架可售 + 后仓；仓库侧 = 在库批次 + 锁定；物流侧 = 在途 + 已签收未上架。实时 ERP / WMS / TMS 回传待接入。</div>

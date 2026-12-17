@@ -9,6 +9,7 @@ export interface AvatarConfig {
   accessory: 'badge' | 'glowRing' | 'headset' | 'none'
   expressionSet: string[]
   voiceEnabled: boolean
+  persona: 'professional' | 'warm' | 'playful' | 'witty'
 }
 
 export interface AvatarGenerationPreference {

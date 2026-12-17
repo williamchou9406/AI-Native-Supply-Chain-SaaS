@@ -25,6 +25,11 @@ export interface CatalogUser { id: string; name: string; role: string; scope: st
 export interface CatalogIssue { id: string; location_id: string; level: string; status: string }
 export interface CatalogTask { id: string; issue_id: string; status: string }
 
+export interface IndustryTemplate {
+  id: string; name: string; desc: string; focus: string
+  people: string; field: string; goods: string; logistics: string; risk: string; execution: string; sla: string
+}
+
 export interface CatalogBundle {
   source: string; generatedAt: string; synthetic: boolean
   locations: CatalogLocation[]; users: CatalogUser[]; goods: CatalogGood[]
@@ -33,6 +38,8 @@ export interface CatalogBundle {
   reconRows: [string, string, string, string, string, string][]
   goodsFlow: [string, string, string, string, string][]
   sceneInfo: Record<string, [string, string, string, string[]]>
+  sceneOrder: string[]
+  industries: IndustryTemplate[]
   plans: [string, string, string, string, string, string, string[]][]
   permissionRows: [string, string, string, string, string, string][]
   shipmentNotes: Record<string, string>

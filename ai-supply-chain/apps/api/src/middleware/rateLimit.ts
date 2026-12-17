@@ -5,6 +5,12 @@ interface Bucket { count: number; resetAt: number }
 const buckets = new Map<string, Bucket>()
 
 function clientKey(req: Request) {
+  // 限流注册在鉴权之前，req.user 尚不存在；优先用 token 前缀做用户维度键，避免同 IP 用户互相挤占配额。
+  const auth = req.headers.authorization
+  if (auth?.startsWith('Bearer ')) {
+    const token = auth.slice(7)
+    if (token.length >= 16) return `u:${token.slice(0, 16)}`
+  }
   return req.ip || req.socket.remoteAddress || 'unknown'
 }
 

@@ -15,7 +15,12 @@ export async function extractMemories() {
     const [tenantId, userId, eventType] = key.split('|')
     const repeated = events.length >= 3
     const kind = repeated ? 'routine' : 'preference'
-    const content = `${eventType} 行为出现 ${events.length} 次`
+    const details = events.map((event) => event.summary)
+      .filter((summary) => summary && summary !== eventType)
+      .slice(0, 3)
+    const content = details.length
+      ? `${eventType}：${details.join('；')}（${events.length} 次）`
+      : `${eventType} 行为出现 ${events.length} 次`
     const existing = await db.query('SELECT id,hit_count FROM agent_memories WHERE tenant_id=? AND user_id=? AND content=?',
       [tenantId, userId, content])
     if (existing.length) {

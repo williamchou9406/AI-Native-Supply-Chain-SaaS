@@ -55,7 +55,7 @@ export default function VoiceController({ onTranscript, speakText }: VoiceContro
 
   if (!supported) {
     return (
-      <button className="voice-btn unsupported" disabled title="当前浏览器不支持语音识别，请使用文字输入">
+      <button className="voice-btn voice-unsupported" disabled title="当前浏览器不支持语音识别，请使用文字输入">
         <MicOff size={14} aria-hidden="true" />
         <span>语音不可用</span>
       </button>

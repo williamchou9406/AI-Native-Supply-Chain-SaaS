@@ -4,6 +4,9 @@ import type { DbAdapter } from './index'
 const MIGRATIONS: string[] = [
   'ALTER TABLE users ADD COLUMN username TEXT',
   'ALTER TABLE users ADD COLUMN amount_permission INTEGER NOT NULL DEFAULT 0',
+  "ALTER TABLE user_avatars ADD COLUMN persona TEXT NOT NULL DEFAULT 'playful'",
+  'DELETE FROM user_avatars WHERE id NOT IN (SELECT MAX(id) FROM user_avatars GROUP BY tenant_id, user_id)',
+  'CREATE UNIQUE INDEX IF NOT EXISTS uq_user_avatars_tenant_user ON user_avatars(tenant_id, user_id)',
 ]
 
 function isAlreadyApplied(error: unknown) {

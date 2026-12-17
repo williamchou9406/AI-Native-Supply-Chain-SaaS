@@ -22,13 +22,31 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (options.auth !== false && token) headers.Authorization = `Bearer ${token}`
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    method: options.method || 'GET',
-    headers,
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  })
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const timeout = controller ? setTimeout(() => controller.abort(), 15000) : null
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+      signal: controller?.signal,
+    })
+  } catch (error) {
+    if (controller?.signal.aborted) throw new Error(`请求超时：${path}`)
+    throw error
+  } finally {
+    if (timeout !== null) clearTimeout(timeout)
+  }
 
-  const json = await res.json() as ApiEnvelope<T> & { message?: string }
+  let json: ApiEnvelope<T> & { message?: string }
+  try {
+    json = typeof res.json === 'function'
+      ? await res.json() as ApiEnvelope<T> & { message?: string }
+      : { code: res.ok ? 0 : (res.status || 500), message: '', data: undefined as T }
+  } catch {
+    json = { code: res.ok ? 0 : (res.status || 500), message: '服务返回了无法解析的响应', data: undefined as T }
+  }
   if (!res.ok || json.code !== 0) {
     console.error(`API 错误 ${path}:`, json.message)
     if (res.status === 401 && !path.startsWith('/api/auth/')) {
@@ -44,16 +62,36 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
   return json.data
 }
 
+export async function trackBehavior(eventType: string, targetId?: string, payload: Record<string, unknown> = {}) {
+  return api<{ accepted: number }>('/api/events', {
+    method: 'POST',
+    body: { events: [{ eventType, targetId, payload, ...(payload.summary ? {} : {}) }] },
+  }).catch((e) => { console.error('行为记录失败', e); return null })
+}
+
+export interface BehaviorAnomaly {
+  kind: string; detail: string; status: string; occurrences: number
+  confidence: number; first_seen: string; last_seen: string
+}
+
+export async function getBehaviorAnomalies<T = BehaviorAnomaly[]>() { return api<T>('/api/events/anomalies') }
+
 export async function getAvatarConfig<T>() { return api<T>('/api/avatar/config') }
 export async function saveAvatarConfig<T>(config: unknown) { return api<T>('/api/avatar/config', { method: 'PUT', body: config }) }
 export async function generateAvatar<T>(preference: { style: string; tone: string; nameHint?: string }) {
   return api<T>('/api/avatar/generate', { method: 'POST', body: preference })
 }
-export async function sendAgentMessage<T>(message: string, sessionId?: string) {
-  return api<T>('/api/agent/message', { method: 'POST', body: { message, sessionId } })
+export async function sendAgentMessage<T>(message: string, sessionId?: string, source?: 'home' | 'digital_human') {
+  return api<T>('/api/agent/message', { method: 'POST', body: { message, sessionId, source } })
 }
-export async function confirmAgentAction<T>(confirmationId: string) {
-  return api<T>('/api/agent/confirm', { method: 'POST', body: { confirmationId } })
+export interface ConfirmOptions {
+  acceptSuggestions?: boolean
+  choices?: Record<string, boolean>
+  values?: Record<string, string>
+}
+
+export async function confirmAgentAction<T>(confirmationId: string, options: ConfirmOptions = {}) {
+  return api<T>('/api/agent/confirm', { method: 'POST', body: { confirmationId, ...options } })
 }
 export async function getBriefing<T>() { return api<T>('/api/reports/briefing') }
 export async function getCurrentUser<T>() { return api<T>('/api/auth/me') }
@@ -105,6 +143,28 @@ export interface UserPermissionUpdate {
 export function getAdminUsers<T = AdminUser[]>() { return api<T>('/api/admin/users') }
 export function updateUserPermissions<T = AdminUser>(id: string, body: UserPermissionUpdate) {
   return api<T>(`/api/admin/users/${encodeURIComponent(id)}/permissions`, { method: 'PATCH', body })
+}
+
+export interface PlaybookScenePreference {
+  name: string
+  hidden: boolean
+  custom?: boolean
+}
+
+export async function getPlaybookScenes<T = { scenes: PlaybookScenePreference[]; available: string[] }>() {
+  return api<T>('/api/playbook/scenes')
+}
+
+export async function savePlaybookScenes<T = { scenes: PlaybookScenePreference[]; memory: string }>(scenes: PlaybookScenePreference[]) {
+  return api<T>('/api/playbook/scenes', { method: 'PUT', body: { scenes } })
+}
+
+export async function getPlaybookIndustry<T = { industry: string; name: string }>() {
+  return api<T>('/api/playbook/industry')
+}
+
+export async function savePlaybookIndustry<T = { industry: string; name: string; memory: string }>(industry: string) {
+  return api<T>('/api/playbook/industry', { method: 'PUT', body: { industry } })
 }
 
 export function setToken(token: string) { storage().setItem('supply_token', token) }

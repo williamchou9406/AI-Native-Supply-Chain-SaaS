@@ -66,7 +66,7 @@ ingestRouter.post('/manual', async (req, res) => {
     target = await resolveTarget(req.user!, values.location, values.sku)
     if (target.error) errors.push(target.error)
   }
-  const batchId = `IMP-${Date.now()}`
+  const batchId = `IMP-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
   const batch: ImportBatch & { batchNo: string } = {
     batchId, batchNo: batchId, sourceType: 'manual_form', importedAt: new Date().toISOString(),
     rowCount: 1, accepted: errors.length === 0 ? 1 : 0, rejected: errors.length,
@@ -121,7 +121,7 @@ ingestRouter.post('/excel', upload.single('file'), async (req, res) => {
     else errs.forEach((e) => errors.push({ row: idx + 1, field: '行', reason: e }))
   }
 
-  const batchId = `IMP-${Date.now()}`
+  const batchId = `IMP-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`
   const batch: ImportBatch & { batchNo: string } = {
     batchId, batchNo: batchId, sourceType: 'excel', importedAt: new Date().toISOString(),
     rowCount: raw.length - 1, accepted: accepted.length, rejected: errors.length,

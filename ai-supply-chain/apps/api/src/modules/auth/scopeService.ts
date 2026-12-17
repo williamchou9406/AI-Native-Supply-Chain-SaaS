@@ -29,7 +29,7 @@ export async function resolveScope(user: AuthUser): Promise<ScopeInfo> {
   if (user.role === '系统管理员' || user.role === '供应链计划' || /全租户|全市/.test(scope)) return all(rows)
 
   if (user.role === '城市经理') {
-    const cities = [...scope.matchAll(/([\u4e00-\u9fa5]{2})市/g)].map((m) => m[1])
+    const cities = [...scope.matchAll(/([\u4e00-\u9fa5]{2,4})市/g)].map((m) => m[1])
     // 城市边界必须显式声明；无法解析时返回空边界，绝不退化为全部场地。
     if (!cities.length) return pick([])
     const includesCity = (row: LocationRow) => cities.some((city) => row.name.includes(city))

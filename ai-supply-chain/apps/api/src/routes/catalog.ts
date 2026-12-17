@@ -4,7 +4,7 @@ import { ok } from '../http'
 import { authMiddleware } from '../middleware/auth'
 import { resolveScope } from '../modules/auth/scopeService'
 import {
-  chain, defaultShipmentNote, goodsFlow, permissionRows, plans, reconRows, sceneInfo, shipmentNotes,
+  chain, defaultShipmentNote, goodsFlow, industries, permissionRows, plans, reconRows, sceneInfo, sceneOrder, shipmentNotes,
 } from '../modules/catalog/catalogFixtures'
 
 export const catalogRouter = Router()
@@ -104,7 +104,7 @@ catalogRouter.get('/', async (req, res) => {
     source: '权限内数据库', generatedAt: new Date().toISOString(),
     synthetic: goods.some((row) => row.synthetic) || shipments.some((row) => row.synthetic),
     locations, users, goods, shipments, issues, tasks, venues,
-    chain, reconRows, goodsFlow, sceneInfo, plans, permissionRows,
+    chain, reconRows, goodsFlow, sceneInfo, sceneOrder, industries, plans, permissionRows,
     shipmentNotes,
   })
 })

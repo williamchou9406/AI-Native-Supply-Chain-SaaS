@@ -43,7 +43,7 @@ export default function ConfirmFlow({ issue, confirmed, onConfirm, onReject }: P
                 onClick={() => setPicked(j)}
                 role="button"
                 tabIndex={0}
-                onKeyDown={(e) => e.key === 'Enter' && setPicked(j)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPicked(j) } }}
               >
                 <span className="tag2">{s[0]}</span>
                 <h6>{s[1]}</h6>

@@ -12,7 +12,6 @@ export async function getSession(tenantId: string, userId: string, id: string): 
   const sessionKey = key(tenantId, userId, id)
   const cached = sessions.get(sessionKey)
   if (cached && Date.now() - cached.updatedAt <= TTL) {
-    cached.updatedAt = Date.now()
     return cached.context
   }
 

@@ -3,8 +3,9 @@ import Toggle from '../components/common/Toggle'
 import DataIngestPanel from '../features/ingest/DataIngestPanel'
 import { useAgentStore } from '../store/agent'
 import { useAvatarStore } from '../store/avatar'
-import type { AvatarConfig } from '../types'
+import { useUIStore } from '../store/ui'
 import { AvatarCanvas } from '../features/avatar/AvatarCanvas'
+import { personaOptions } from '../utils/personaCopy'
 import UserAuthorizationPanel from '../features/admin/UserAuthorizationPanel'
 
 const connectors: [string, string, string, boolean][] = [
@@ -16,16 +17,11 @@ const connectors: [string, string, string, boolean][] = [
   ['+','新增连接器','MCP / API 向导',false],
 ]
 
-const personas: { id: NonNullable<AvatarConfig['persona']>; label: string; desc: string }[] = [
-  { id: 'professional', label: '专业稳重', desc: '简洁、克制，适合正式汇报' },
-  { id: 'warm', label: '温暖亲切', desc: '像同事一样陪你一件件处理' },
-  { id: 'playful', label: '俏皮轻快', desc: '带点小调侃，轻松开工' },
-  { id: 'witty', label: '机智幽默', desc: '金句式播报，重点突出' },
-]
-
 export default function SettingsPage() {
   const setConfigOpen = useAgentStore((s) => s.setConfigOpen)
   const refreshGreeting = useAgentStore((s) => s.refreshGreeting)
+  const dockFolded = useUIStore((s) => s.dockFolded)
+  const toggleDock = useUIStore((s) => s.toggleDock)
   const config = useAvatarStore((s) => s.config)
   const setConfig = useAvatarStore((s) => s.setConfig)
   const saveAvatar = useAvatarStore((s) => s.save)
@@ -47,7 +43,7 @@ export default function SettingsPage() {
                 <span>资产：{config.assetType === 'glb' ? '三维模型' : '虚拟形象模型'}</span>
                 <span>配饰：{config.accessory === 'glowRing' ? '光环' : config.accessory === 'headset' ? '耳机' : config.accessory === 'badge' ? '徽章' : '无'}</span>
                 <span>语音：{config.voiceEnabled ? '开启' : '关闭'}</span>
-                <span>风格：{personas.find((p) => p.id === config.persona)?.label || '俏皮轻快'}</span>
+                <span>风格：{personaOptions.find((p) => p.id === config.persona)?.label || '俏皮轻快'}</span>
               </div>
             </div>
             <button className="btn primary" onClick={() => setConfigOpen(true)}>编辑数字人</button>
@@ -57,7 +53,7 @@ export default function SettingsPage() {
             <h3><span className="tag ai-bg">✦</span>智能体对话风格</h3>
             <p>决定登录问候、任务卡说明与执行回执的语气。切换后下次登录即可感受到变化。</p>
             <div className="persona-row">
-              {personas.map((persona) => (
+              {personaOptions.map((persona) => (
                 <button
                   key={persona.id}
                   type="button"
@@ -74,7 +70,7 @@ export default function SettingsPage() {
           <div className="grid-2">
             <div className="card">
               <h3><span className="tag ren-bg">▤</span>自定义页面</h3>
-              <div className="set-row"><div><div className="t">悬浮功能坞</div><div className="d">可拖动位置、可收起到页面侧边；图标点击进入对应功能页</div></div><Toggle /></div>
+              <div className="set-row"><div><div className="t">悬浮功能坞</div><div className="d">可拖动位置、可收起到页面侧边；图标点击进入对应功能页</div></div><Toggle label="悬浮功能坞" checked={!dockFolded} onChange={toggleDock} /></div>
               <div className="set-row"><div><div className="t">组件拖拽编排</div><div className="d">显示或隐藏首页模块，拖动调整顺序</div></div><Toggle /></div>
               <div className="set-row"><div><div className="t">默认落地页</div><div className="d">登录后优先进入的页面</div></div><span className="chip">首页 / home</span></div>
               <div className="set-row"><div><div className="t">功能域顺序</div><div className="d">功能坞图标排序</div></div><span className="chip">人 → 场 → 货 → 物流</span></div>

@@ -2,7 +2,8 @@ import { useCallback, useState } from 'react'
 import { useAvatarStore } from '../../store/avatar'
 import { useDialogA11y } from '../../hooks/useDialogA11y'
 import { useAgentStore } from '../../store/agent'
-import type { AvatarGenerationPreference } from './avatarTypes'
+import { personaOptions } from '../../utils/personaCopy'
+import { presetPalettes, type AvatarGenerationPreference } from './avatarTypes'
 import { AvatarCanvas } from './AvatarCanvas'
 
 const presets = [
@@ -16,6 +17,7 @@ export default function AvatarConfigPanel() {
   const { config, setConfig, save, generate } = useAvatarStore()
   const configOpen = useAgentStore((s) => s.configOpen)
   const setConfigOpen = useAgentStore((s) => s.setConfigOpen)
+  const refreshGreeting = useAgentStore((s) => s.refreshGreeting)
   const close = useCallback(() => setConfigOpen(false), [setConfigOpen])
   const dialogRef = useDialogA11y(configOpen, close)
   const [style, setStyle] = useState<AvatarGenerationPreference['style']>('tech')
@@ -35,7 +37,7 @@ export default function AvatarConfigPanel() {
             <div className="avatar-choice-row">
               {presets.map((p) => (
                 <button key={p.id} className={`avatar-choice ${config.presetId === p.id ? 'active' : ''}`}
-                  onClick={() => setConfig({ ...config, presetId: p.id })}>{p.name}</button>
+                  onClick={() => setConfig({ ...config, ...presetPalettes[p.id], presetId: p.id })}>{p.name}</button>
               ))}
             </div>
             <label>偏好生成</label>
@@ -47,6 +49,20 @@ export default function AvatarConfigPanel() {
                 <option value="professional">专业</option><option value="lively">活泼</option><option value="calm">沉稳</option>
               </select>
               <button className="chip ai" onClick={() => generate({ style, tone, nameHint })}>生成形象与名字</button>
+            </div>
+            <label>对话风格</label>
+            <div className="avatar-choice-row">
+              {personaOptions.map((persona) => (
+                <button
+                  key={persona.id}
+                  type="button"
+                  className={`avatar-choice ${(config.persona || 'playful') === persona.id ? 'active' : ''}`}
+                  onClick={() => { setConfig({ ...config, persona: persona.id }); refreshGreeting() }}
+                  title={persona.desc}
+                >
+                  {persona.label}
+                </button>
+              ))}
             </div>
             <label>名字</label>
             <input value={config.name} onChange={(e) => setConfig({ ...config, name: e.target.value })} aria-label="数字人名字" />

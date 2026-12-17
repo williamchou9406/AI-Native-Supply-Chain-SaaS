@@ -106,7 +106,7 @@ export interface AgentMessage {
   reasoning?: string[]
   toolCalls?: { id: string; name: string; risk: string; argsSummary: string; status: string; result?: string }[]
   plans?: PlanView[]
-  confirmation?: { id: string; title: string; message: string; argsSummary: string }
+  confirmation?: { id: string; title: string; message: string; argsSummary: string; planId?: string; stage?: 'plan' | 'execute' | 'revision'; checklist?: import('./contracts').ConfirmationChecklistItem[] }
   taskCards?: AgentTaskCard[]
 }
 
@@ -129,5 +129,5 @@ export interface PlanView {
   planId: string
   scenario: string
   status: string
-  items: { id: string; title: string; action: string; risk: string; status: string; progress: number; result?: string; screen?: ScreenId; navLabel?: string }[]
+  items: { id: string; title: string; action: string; risk: string; status: string; progress: number; result?: string; screen?: string; navLabel?: string; currentValue?: string; suggestion?: string; evidence?: string; edited?: boolean; fieldType?: 'fixed' | 'select' | 'number' | 'text'; options?: string[]; unit?: string }[]
 }

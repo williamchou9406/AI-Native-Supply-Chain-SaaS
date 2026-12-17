@@ -1,7 +1,9 @@
 import { create } from 'zustand'
-import type { AgentMessage, AgentTaskCard, AvatarConfig, HumanState, InsightCard } from '../types'
+import type { AgentMessage, AgentTaskCard, HumanState, InsightCard } from '../types'
 import type { AgentTurnResponse } from '../contracts'
-import { confirmAgentAction, getBriefing, sendAgentMessage } from '../api/client'
+import { confirmAgentAction, getBriefing, sendAgentMessage, trackBehavior, type ConfirmOptions } from '../api/client'
+import { latencyBucket, latencyLabel, reminderText } from '../utils/behavior'
+import { deckLeadText, greetingText, localCardReply } from '../utils/personaCopy'
 import { useAvatarStore } from './avatar'
 import { useUIStore } from './ui'
 
@@ -22,6 +24,94 @@ interface BriefingResult {
 
 let bootstrappedFor = ''
 const bootstrapRetries = new Map<string, number>()
+const bootstrapTimers = new Map<string, number>()
+let bootstrapGeneration = 0
+const PENDING_KEY = 'supply_agent_pending_confirmation'
+
+let lastInteractionSource: 'home' | 'digital_human' = 'home'
+
+interface PendingConfirmation {
+  id: string
+  title: string
+  createdAt: number
+  reminders: number
+  lastReminderAt: number
+  stage?: 'plan' | 'execute' | 'revision'
+  planId?: string
+  source?: 'home' | 'digital_human'
+}
+
+interface ActiveTask {
+  label: string
+  startedAt: number
+  status: 'running' | 'done' | 'error'
+}
+
+export interface AgentAuthority {
+  level: string
+  scope: string
+  allowedLocations: string[]
+  allLocations: boolean
+  amountPermission: boolean
+}
+
+type AgentSource = 'home' | 'digital_human'
+
+function loadPending(): PendingConfirmation | null {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PENDING_KEY) : null
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as PendingConfirmation
+    return parsed.id && parsed.createdAt ? parsed : null
+  } catch { return null }
+}
+
+function savePending(pending: PendingConfirmation | null | undefined) {
+  try {
+    if (typeof localStorage === 'undefined') return
+    if (pending) localStorage.setItem(PENDING_KEY, JSON.stringify(pending))
+    else localStorage.removeItem(PENDING_KEY)
+  } catch { /* 隐私模式忽略 */ }
+}
+
+const CHAT_KEY = 'supply_agent_chat'
+
+interface StoredChat {
+  userId: string
+  date: string
+  messages: AgentMessage[]
+}
+
+function today() {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function loadChat(userId: string): AgentMessage[] {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CHAT_KEY) : null
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as StoredChat
+    if (parsed.userId !== userId || parsed.date !== today() || !Array.isArray(parsed.messages)) return []
+    return parsed.messages
+  } catch { return [] }
+}
+
+function saveChat(userId: string, messages: AgentMessage[]) {
+  try {
+    if (typeof localStorage === 'undefined' || !userId) return
+    localStorage.setItem(CHAT_KEY, JSON.stringify({ userId, date: today(), messages } satisfies StoredChat))
+  } catch { /* 隐私模式忽略 */ }
+}
+
+function clearChat() {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(CHAT_KEY)
+  } catch { /* 隐私模式忽略 */ }
+}
 
 interface AgentState {
   sessionId?: string
@@ -31,16 +121,27 @@ interface AgentState {
   thinking: boolean
   drawerOpen: boolean
   configOpen: boolean
+  activeTask?: ActiveTask
+  authority?: AgentAuthority
+  profileHint?: string
+  prefill?: string
+  pendingConfirmation?: PendingConfirmation | null
   setDrawerOpen: (open: boolean) => void
   setConfigOpen: (open: boolean) => void
+  closeDrawer: (reason?: string) => void
+  pushReminder: () => void
+  setPrefill: (text: string) => void
+  openWithPrompt: (prompt: string, label?: string) => void
+  askFromCard: (prompt: string, label?: string, summary?: string, reply?: string) => void
+  revisePlan: (planId: string, label?: string) => void
   bootstrap: (userId: string, userName: string) => void
   reset: () => void
   refreshGreeting: () => void
-  send: (text: string, label?: string) => void
+  send: (text: string, label?: string, proactive?: boolean, source?: AgentSource) => void
   runTaskCard: (card: AgentTaskCard) => void
   retryTaskCard: (card: AgentTaskCard) => void
   runInsightCard: (card: InsightCard) => void
-  confirm: (id: string) => void
+  confirm: (id: string, options?: ConfirmOptions) => void
   applyResponse: (res: AgentTurnResponse) => void
 }
 
@@ -73,110 +174,242 @@ function withinUserScope<T extends { locationName?: string; locationId?: string 
   return items.filter((item) => allowed.has(item.locationName || '') || allowed.has(item.locationId || ''))
 }
 
-const greetings: Record<NonNullable<AvatarConfig['persona']>, (name: string, total: number, urgent: number) => string> = {
-  professional: (name, total, urgent) => `${name}，早上好。主动巡检已完成：今日 ${total} 项任务卡，${urgent} 项需优先处理，请按优先级安排。`,
-  warm: (name, total, urgent) => `${name}，早呀～我把今天的事都理了一遍，一共 ${total} 项，${urgent} 项比较急。咱们一件件来，不着急。`,
-  playful: (name, total, urgent) => `嗨 ${name}！我把今天的工作排好队啦：${total} 项任务卡，其中 ${urgent} 项属于「先别摸鱼」级别。点一下卡片，我就开工～`,
-  witty: (name, total, urgent) => `${name}，报告！今日 ${total} 项任务已列队，${urgent} 项插队到最前面。你动动手指，剩下的交给我。`,
+function currentAgentName() {
+  return useAvatarStore.getState().config.name || '你的数字人'
 }
 
-const deckLeads: Record<NonNullable<AvatarConfig['persona']>, (total: number, urgent: number) => string> = {
-  professional: (total, urgent) => `今日共 ${total} 项任务，其中 ${urgent} 项需优先处理。任务卡已按优先级排列，点击后我会先给方案，写操作需你确认。`,
-  warm: (total, urgent) => `给你整理好 ${total} 项啦，${urgent} 项建议先处理～点卡片我就开始分析，真要动手前会再问你一声。`,
-  playful: (total, urgent) => `${total} 项任务卡已上桌，${urgent} 项插队排头！点一下我就开动，真要写数据前还会乖乖等你点头。`,
-  witty: (total, urgent) => `${total} 项待办已就位，${urgent} 项优先。点击即开工，写操作必须等你发话——规矩我懂。`,
+function habitLine(report: BriefingResult) {
+  const memories = report?.memories || []
+  const preferred = memories.find((item) => /行为画像|每日复盘|方案调整/.test(item.content || '')) || memories[0]
+  if (!preferred?.content) return '我会先按实时数据给建议值，再请你确认。'
+  const raw = preferred.content.replace(/^(每日复盘\s*\d{4}-\d{2}-\d{2}|行为画像)[:：]\s*/, '')
+  const text = raw.length > 36 ? `${raw.slice(0, 36)}…` : raw
+  return `我记得：${text}。`
 }
 
 export const useAgentStore = create<AgentState>((set, get) => ({
-  messages: [{ id: 'welcome', from: 'ai', text: '我是你的主动型 Agent。登录后我会把风险、待办和关键变化整理成任务卡，按优先级排好；点击卡片我先给方案，写操作会等你确认。' }],
+  messages: [{ id: 'welcome', from: 'ai', text: `嗨，我是${currentAgentName()}，以后就是你的工作搭子啦。登录后我会先帮你把权限内的人、场、货摸清楚，有啥想做的直接跟我说；真要动手前，我会再跟你确认。` }],
   insights: [],
   humanState: 'idle',
   thinking: false,
   drawerOpen: false,
   configOpen: false,
+  pendingConfirmation: loadPending(),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setConfigOpen: (configOpen) => set({ configOpen }),
+  closeDrawer: (reason) => {
+    const pending = get().pendingConfirmation
+    if (pending) {
+      const latencyMs = Date.now() - pending.createdAt
+      const bucket = latencyBucket(latencyMs)
+      void trackBehavior('confirmation.dismissed', pending.id, {
+        summary: `待确认「${pending.title}」被${reason === 'outside' ? '点击外部关闭' : '主动关闭'}；${latencyLabel(bucket)}；提醒 ${pending.reminders} 次`,
+        latencyMs, latencyBucket: bucket, reminders: pending.reminders, reason: reason || 'manual',
+      })
+    }
+    set({ drawerOpen: false })
+  },
+  pushReminder: () => {
+    const pending = get().pendingConfirmation
+    if (!pending || get().thinking) return
+    const reminders = pending.reminders + 1
+    const persona = useAvatarStore.getState().config.persona
+    const text = reminderText(persona, pending.title, reminders)
+    const next = { ...pending, reminders, lastReminderAt: Date.now() }
+    savePending(next)
+    set((state) => ({
+      messages: [...state.messages, { id: crypto.randomUUID(), from: 'ai' as const, text, source: '主动提醒' }],
+      drawerOpen: pending.source === 'home' ? state.drawerOpen : true,
+      humanState: pending.source === 'home' ? state.humanState : 'thinking' as const,
+      pendingConfirmation: next,
+    }))
+    const latencyMs = Date.now() - pending.createdAt
+    void trackBehavior('confirmation.reminder_shown', pending.id, {
+      summary: `第 ${reminders} 次提醒「${pending.title}」；${latencyLabel(latencyBucket(latencyMs))}`,
+      reminders, latencyMs, latencyBucket: latencyBucket(latencyMs),
+    })
+  },
+  setPrefill: (prefill) => set({ prefill }),
+  openWithPrompt: (prompt, label) => {
+    set({ drawerOpen: true, prefill: '' })
+    get().send(prompt, label, true, 'digital_human')
+  },
+  askFromCard: (prompt, label, summary, reply) => {
+    void trackBehavior('snapshot.confirmed', undefined, {
+      summary: summary || `点击确认「${label || '实时指标'}」`,
+      source: 'playbook_card', confirmed: true,
+    })
+    const avatar = useAvatarStore.getState().config
+    const agentName = avatar.name || '你的数字人'
+    const persona = avatar.persona || 'playful'
+    const localReply = reply || localCardReply(persona, agentName, '实时指标', label || '主指标', '', '权限内实时快照', '当前方案')
+    set((state) => ({
+      drawerOpen: true,
+      prefill: '',
+      thinking: false,
+      humanState: 'speaking',
+      activeTask: undefined,
+      messages: [
+        ...state.messages,
+        { id: crypto.randomUUID(), from: 'me' as const, text: label || prompt, source: '卡片确认' },
+        { id: crypto.randomUUID(), from: 'ai' as const, text: localReply, source: '数字人 · 实时核对' },
+      ],
+    }))
+  },
+  revisePlan: (planId, label) => {
+    const prompt = `[plan-revise:${planId}] 临时调整「${label || '当前方案'}」中的品类、数量、地点或位置参数`
+    const homeInline = useUIStore.getState().screen === 'home' && !get().drawerOpen
+    set({ drawerOpen: homeInline ? false : true, prefill: '' })
+    get().send(prompt, `临时调整方案：${label || '当前方案'}`, !homeInline, homeInline ? 'home' : 'digital_human')
+  },
   bootstrap: (userId, userName) => {
     if (!userId || bootstrappedFor === userId) return
     bootstrappedFor = userId
-    set({ humanState: 'thinking' })
+    const generation = bootstrapGeneration
+    const account = useUIStore.getState().currentUser
+    const history = loadChat(userId)
+    const authority: AgentAuthority = {
+      level: '最高级指挥权（执行前需人工授权）',
+      scope: account?.scope || '',
+      allowedLocations: account?.allowedLocations || [],
+      allLocations: !!account?.allLocations,
+      amountPermission: !!account?.amountPermission,
+    }
+    set({ humanState: 'thinking', authority, messages: history.length ? history : get().messages })
     getBriefing<BriefingResult>()
       .then((report) => {
+        if (generation !== bootstrapGeneration) return
         bootstrapRetries.delete(userId)
+        bootstrapTimers.delete(userId)
         const persona = useAvatarStore.getState().config.persona || 'playful'
+        const agentName = currentAgentName()
+        const profileHint = habitLine(report)
         const cards = withinUserScope(report?.taskCards || [])
         const insights = withinUserScope(report?.insights || [])
         const urgent = report?.taskSummary?.urgent ?? cards.filter((c) => c.priority === 'urgent').length
         set({
           insights,
-          messages: [
-            ...get().messages.map((m) => m.id === 'welcome' ? { ...m, text: greetings[persona](userName, cards.length, urgent) } : m),
-            {
-              id: crypto.randomUUID(),
-              from: 'ai',
-              text: cards.length ? deckLeads[persona](cards.length, urgent) : formatBriefing(userName, report),
-              source: '主动巡检 · 登录自动汇报',
-              taskCards: cards.length ? cards : undefined,
-            },
-          ],
+          profileHint,
+          authority: report.permission
+            ? {
+              level: '最高级指挥权（执行前需人工授权）',
+              scope: report.permission.scope,
+              allowedLocations: report.permission.allowedLocations || [],
+              allLocations: !!report.permission.allLocations,
+              amountPermission: !!report.permission.amountPermission,
+            }
+            : get().authority,
+          messages: history.length
+            ? history.map((m) => m.id === 'welcome' ? { ...m, text: greetingText(persona, agentName, userName, cards.length, urgent, profileHint) } : m)
+            : [
+              ...get().messages.map((m) => m.id === 'welcome' ? { ...m, text: greetingText(persona, agentName, userName, cards.length, urgent, profileHint) } : m),
+              {
+                id: crypto.randomUUID(),
+                from: 'ai',
+                text: cards.length ? deckLeadText(persona, agentName, cards.length, urgent) : formatBriefing(userName, report),
+                source: '主动巡检 · 登录自动汇报',
+                taskCards: cards.length ? cards : undefined,
+              },
+            ],
           humanState: 'idle',
         })
       })
       .catch((e) => {
+        if (generation !== bootstrapGeneration) return
         console.error('主动汇报加载失败', e)
         set({ humanState: 'error' })
         const attempts = bootstrapRetries.get(userId) || 0
         if (attempts < 2) {
           bootstrapRetries.set(userId, attempts + 1)
-          window.setTimeout(() => {
+          const timer = window.setTimeout(() => {
+            bootstrapTimers.delete(userId)
+            if (generation !== bootstrapGeneration) return
             bootstrappedFor = ''
             get().bootstrap(userId, userName)
           }, 3000 * (attempts + 1))
+          bootstrapTimers.set(userId, timer)
         }
       })
   },
   refreshGreeting: () => {
     const persona = useAvatarStore.getState().config.persona || 'playful'
     const name = useUIStore.getState().currentUser?.name || '你'
+    const agentName = currentAgentName()
+    const habit = get().profileHint || '我会先按实时数据给建议值，再请你确认。'
     const cards = get().messages.find((m) => m.taskCards?.length)?.taskCards || []
     const urgent = cards.filter((c) => c.priority === 'urgent').length
     set({
       messages: get().messages.map((m) => m.id === 'welcome'
-        ? { ...m, text: greetings[persona](name, cards.length, urgent) }
+        ? { ...m, text: greetingText(persona, agentName, name, cards.length, urgent, habit) }
         : m),
     })
   },
   reset: () => {
+    bootstrapGeneration += 1
     bootstrappedFor = ''
     bootstrapRetries.clear()
+    bootstrapTimers.forEach((timer) => window.clearTimeout(timer))
+    bootstrapTimers.clear()
     set({
       sessionId: undefined,
-      messages: [{ id: 'welcome', from: 'ai', text: '我是你的主动型 Agent。登录后我会把风险、待办和关键变化整理成任务卡，按优先级排好；点击卡片我先给方案，写操作会等你确认。' }],
+      messages: [{ id: 'welcome', from: 'ai', text: `嗨，我是${currentAgentName()}，以后就是你的工作搭子啦。登录后我会先帮你把风险、待办和关键变化理清楚，有啥想做的直接跟我说；真要动手前，我会再跟你确认。` }],
       insights: [],
+      profileHint: undefined,
       humanState: 'idle',
       thinking: false,
       drawerOpen: false,
       configOpen: false,
+      pendingConfirmation: null,
+      activeTask: undefined,
+      authority: undefined,
+      prefill: '',
     })
+    savePending(null)
+    clearChat()
   },
-  applyResponse: (res) => set({
-    sessionId: res.sessionId,
-    humanState: res.humanState,
-    messages: [
-      ...get().messages.map((m) => ({
-        ...m,
-        taskCards: m.taskCards?.map((c) => c.status === 'running'
-          ? {
-            ...c,
-            status: res.humanState === 'error' ? 'failed' as const
-              : res.pendingConfirmation ? 'awaiting_confirm' as const : 'done' as const,
-            confirmationId: res.pendingConfirmation?.id,
-          }
-          : c),
-      })),
-      toMessage(res, 'ai', res.answer),
-    ],
-  }),
+  applyResponse: (res) => {
+    const previousPending = get().pendingConfirmation
+    const samePending = previousPending?.id === res.pendingConfirmation?.id
+    const pending = res.pendingConfirmation
+      ? {
+        id: res.pendingConfirmation.id, title: res.pendingConfirmation.title,
+        createdAt: samePending ? previousPending!.createdAt : Date.now(),
+        reminders: samePending ? previousPending!.reminders : 0,
+        lastReminderAt: samePending ? previousPending!.lastReminderAt : 0,
+        stage: res.pendingConfirmation.stage, planId: res.pendingConfirmation.planId,
+        source: lastInteractionSource,
+      }
+      : previousPending
+    if (res.pendingConfirmation) savePending(pending)
+    const active = get().activeTask
+    const homeInline = lastInteractionSource === 'home' && !get().drawerOpen
+    set({
+      sessionId: res.sessionId,
+      humanState: homeInline ? get().humanState : res.humanState,
+      drawerOpen: get().drawerOpen,
+      pendingConfirmation: pending,
+      activeTask: active ? { ...active, status: res.humanState === 'error' ? 'error' : 'done' } : undefined,
+      messages: [
+        ...get().messages.map((m) => ({
+          ...m,
+          taskCards: m.taskCards?.map((c) => c.status === 'running'
+            ? {
+              ...c,
+              status: res.humanState === 'error' ? 'failed' as const
+                : res.pendingConfirmation ? 'awaiting_confirm' as const : 'done' as const,
+              confirmationId: res.pendingConfirmation?.id,
+            }
+            : c),
+        })),
+        toMessage(res, 'ai', res.answer),
+      ],
+    })
+    if (res.pendingConfirmation) {
+      void trackBehavior('confirmation.reminder_shown', res.pendingConfirmation.id, {
+        summary: `方案生成后立即提醒「${res.pendingConfirmation.title}」`, reminders: 1, latencyMs: 0, latencyBucket: 'immediate',
+      })
+    }
+  },
   runTaskCard: (card) => {
     if (get().thinking || (card.status !== 'pending' && card.status !== 'failed')) return
     set((state) => ({
@@ -201,29 +434,64 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     if (get().thinking) return
     get().send(card.prompt, `分析预测卡：${card.title}`)
   },
-  send: (text, label) => {
+  send: (text, label, proactive = false, source = 'home') => {
     if (!text.trim() || get().thinking) return
-    set({
-      messages: [...get().messages, { id: crypto.randomUUID(), from: 'me', text: label || text }],
-      thinking: true, humanState: 'listening',
-    })
-    sendAgentMessage<AgentTurnResponse>(text, get().sessionId)
+    const effectiveSource = source === 'home' && get().drawerOpen ? 'digital_human' : source
+    lastInteractionSource = effectiveSource
+    const viaDigitalHuman = effectiveSource === 'digital_human'
+    set((state) => ({
+      messages: [...state.messages, { id: crypto.randomUUID(), from: 'me', text: label || text }],
+      thinking: true,
+      humanState: viaDigitalHuman ? 'thinking' : state.humanState,
+      drawerOpen: proactive ? true : state.drawerOpen,
+      activeTask: proactive ? { label: label || '正在处理任务', startedAt: Date.now(), status: 'running' } : state.activeTask,
+    }))
+    sendAgentMessage<AgentTurnResponse>(text, get().sessionId, effectiveSource)
       .then((res) => get().applyResponse(res))
       .catch((e) => {
         console.error('Agent 调用失败', e)
-        set({ humanState: 'error' })
+        set((state) => ({
+          humanState: viaDigitalHuman ? 'error' : state.humanState,
+          activeTask: viaDigitalHuman && state.activeTask ? { ...state.activeTask, status: 'error' } : state.activeTask,
+        }))
         get().applyResponse({
           sessionId: get().sessionId || crypto.randomUUID(), answer: 'Agent 服务暂不可用，请稍后重试。',
           toolCalls: [], plans: [], uiActions: [], humanState: 'error', source: '本地降级',
           ruleVersion: 'v2.3', assumptions: [], synthetic: true,
         })
       })
-      .finally(() => set({ thinking: false }))
+      .finally(() => {
+        set({ thinking: false })
+      })
   },
-  confirm: (id) => {
+  confirm: (id, options = {}) => {
     if (get().thinking) return
-    set({ thinking: true, humanState: 'executing' })
-    confirmAgentAction<AgentTurnResponse>(id)
+    const pending = get().pendingConfirmation?.id === id ? get().pendingConfirmation : null
+    const latencyMs = pending ? Date.now() - pending.createdAt : 0
+    const bucket = latencyBucket(latencyMs)
+    const stage = pending?.stage || 'plan'
+    const editedCount = Object.keys(options.values || {}).length
+    if (stage === 'execute') {
+      void trackBehavior('confirmation.executed', id, {
+        summary: `用户完成执行前确认「${pending?.title || '确认事项'}」；${latencyLabel(bucket)}；提醒 ${pending?.reminders || 0} 次`,
+        latencyMs, latencyBucket: bucket, reminders: pending?.reminders || 0,
+      })
+    } else {
+      void trackBehavior('plan.confirmed', id, {
+        summary: `用户${stage === 'revision' ? '确认方案调整' : '确认方案定稿'}「${pending?.title || '确认事项'}」；${latencyLabel(bucket)}；编辑 ${editedCount} 项`,
+        latencyMs, latencyBucket: bucket, reminders: pending?.reminders || 0,
+        stage, editedCount, acceptSuggestions: !!options.acceptSuggestions,
+      })
+    }
+    savePending(null)
+    const viaDigitalHuman = pending?.source !== 'home'
+    lastInteractionSource = viaDigitalHuman ? 'digital_human' : 'home'
+    set((state) => ({
+      thinking: true,
+      humanState: viaDigitalHuman ? 'executing' : state.humanState,
+      pendingConfirmation: null,
+    }))
+    confirmAgentAction<AgentTurnResponse>(id, options)
       .then((res) => {
         get().applyResponse(res)
         set((state) => ({
@@ -239,16 +507,21 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       .catch((e) => {
         console.error('授权失败', e)
         set((state) => ({
-          humanState: 'error',
+          humanState: viaDigitalHuman ? 'error' : state.humanState,
+          pendingConfirmation: pending || state.pendingConfirmation,
           messages: [
-            ...state.messages.map((m) => ({
-              ...m,
-              taskCards: m.taskCards?.map((c) => c.status === 'awaiting_confirm' ? { ...c, status: 'failed' as const } : c),
-            })),
+            ...state.messages,
             { id: crypto.randomUUID(), from: 'ai', text: '授权失败，请重试或检查当前权限。' },
           ],
         }))
+        if (pending) savePending(pending)
       })
       .finally(() => set({ thinking: false }))
   },
 }))
+
+useAgentStore.subscribe((state, previous) => {
+  if (state.messages === previous.messages) return
+  const user = useUIStore.getState().currentUser
+  if (user) saveChat(user.id, state.messages)
+})

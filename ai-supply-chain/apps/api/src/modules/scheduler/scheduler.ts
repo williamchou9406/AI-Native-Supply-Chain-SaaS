@@ -2,13 +2,15 @@ import { config } from '../../config'
 import { db } from '../../db'
 import { extractMemories } from '../memory/memoryExtractionService'
 import { promoteMemories } from '../memory/memoryPromotionService'
+import { analyzeBehaviorPatterns } from '../memory/behaviorAnalysisService'
 import { buildFullScan, saveReport } from '../analytics/reportService'
 import type { AuthUser } from '../../middleware/auth'
 
 interface Job { name: string; cron: string; run: () => Promise<number> }
 
 const jobs: Job[] = [
-  { name: 'memory', cron: config.agentMemoryCron, run: async () => (await extractMemories()) + (await promoteMemories()) },
+  { name: 'memory', cron: config.agentMemoryCron, run: async () => (await extractMemories()) + (await promoteMemories()) + (await analyzeBehaviorPatterns(7)) },
+  { name: 'behaviorReview', cron: config.behaviorReviewCron, run: () => analyzeBehaviorPatterns(1) },
   { name: 'fullScan', cron: config.agentScanCron, run: async () => {
     const tenant = await db.query('SELECT id FROM tenants LIMIT 1')
     const user = await db.query('SELECT id,tenant_id,name,role,scope,amount_permission FROM users WHERE role=? LIMIT 1', ['系统管理员'])
@@ -74,9 +76,9 @@ async function runJob(job: Job) {
   if (!await acquireLock(job.name, owner)) return 0
   const startedAt = new Date().toISOString()
   const runId = crypto.randomUUID()
-  await db.execute('INSERT INTO scheduled_job_runs(id,job_name,status,processed,started_at) VALUES(?,?,?,?,?)',
-    [runId, job.name, 'running', 0, startedAt])
   try {
+    await db.execute('INSERT INTO scheduled_job_runs(id,job_name,status,processed,started_at) VALUES(?,?,?,?,?)',
+      [runId, job.name, 'running', 0, startedAt])
     const processed = await job.run()
     await db.execute('UPDATE scheduled_job_runs SET status=?,processed=?,finished_at=? WHERE id=?', ['done', processed, new Date().toISOString(), runId])
     return processed
@@ -86,7 +88,11 @@ async function runJob(job: Job) {
     await db.execute('UPDATE scheduled_job_runs SET status=?,error=?,finished_at=? WHERE id=?', ['failed', message, new Date().toISOString(), runId])
     return 0
   } finally {
-    await releaseLock(job.name, owner)
+    try {
+      await releaseLock(job.name, owner)
+    } catch (error) {
+      console.error(`任务 ${job.name} 释放锁失败`, error)
+    }
   }
 }
 
@@ -98,7 +104,7 @@ export function startScheduler() {
     for (const job of jobs) {
       if (matches(job.cron, now) && lastRun.get(job.name) !== key) {
         lastRun.set(job.name, key)
-        void runJob(job)
+        void runJob(job).catch((error) => console.error(`任务 ${job.name} 调度异常`, error))
       }
     }
   }, 30000)

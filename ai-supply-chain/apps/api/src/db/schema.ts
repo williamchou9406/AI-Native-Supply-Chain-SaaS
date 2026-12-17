@@ -53,7 +53,9 @@ export const SCHEMA_STATEMENTS = [
     preset_id TEXT NOT NULL, asset_type TEXT NOT NULL, primary_color TEXT NOT NULL, accent_color TEXT NOT NULL,
     hair_color TEXT NOT NULL, outfit_color TEXT NOT NULL, accessory TEXT NOT NULL,
     expression_set TEXT NOT NULL DEFAULT '[]', voice_enabled INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    persona TEXT NOT NULL DEFAULT 'playful',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE (tenant_id, user_id)
   )`,
   `CREATE TABLE IF NOT EXISTS agent_sessions (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, context TEXT NOT NULL DEFAULT '{}',
@@ -62,6 +64,19 @@ export const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS agent_events (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, event_type TEXT NOT NULL,
     target_id TEXT, summary TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', occurred_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS playbook_scene_preferences (
+    tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, scenes TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY(tenant_id,user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS agent_behavior_anomalies (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL,
+    detail TEXT NOT NULL, status TEXT NOT NULL, occurrences INTEGER NOT NULL DEFAULT 1,
+    confidence REAL NOT NULL DEFAULT 0.7, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS playbook_industry_preferences (
+    tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, industry TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY(tenant_id,user_id)
   )`,
   `CREATE TABLE IF NOT EXISTS agent_memories (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL,

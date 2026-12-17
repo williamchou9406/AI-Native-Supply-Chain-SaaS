@@ -10,12 +10,6 @@ import { AvatarFallback } from './AvatarFallback'
 const ASSET_URL = '/avatars/presets/navigator.glb'
 useGLTF.preload(ASSET_URL)
 
-const presetPalettes: Record<string, Partial<AvatarConfig>> = {
-  navigator: { primaryColor: '#6A5BD8', accentColor: '#4DD8FF', hairColor: '#2B2445', outfitColor: '#6A5BD8' },
-  guardian: { primaryColor: '#16A34A', accentColor: '#86EFAC', hairColor: '#3F2A1D', outfitColor: '#166534' },
-  amberManager: { primaryColor: '#F59E0B', accentColor: '#FDE68A', hairColor: '#4A2E1B', outfitColor: '#B45309' },
-}
-
 class AvatarErrorBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
   state = { failed: false }
 
@@ -52,6 +46,7 @@ function AvatarObject({
   const group = useRef<THREE.Group>(null)
   const cloned = useMemo(() => scene.clone(true), [scene])
 
+  const ownedMaterials = useRef<THREE.Material[]>([])
   useEffect(() => {
     cloned.traverse((obj) => {
       const mesh = obj as THREE.Mesh & { material?: THREE.MeshStandardMaterial }
@@ -64,7 +59,12 @@ function AvatarObject({
       else if (name.includes('accent') || color === '4dd8ff') material.color.set(config.accentColor)
       else if (name.includes('primary') || color === '6a5bd8') material.color.set(config.primaryColor)
       mesh.material = material
+      ownedMaterials.current.push(material)
     })
+    return () => {
+      ownedMaterials.current.forEach((material) => material.dispose())
+      ownedMaterials.current = []
+    }
   }, [cloned, config.primaryColor, config.accentColor, config.hairColor, config.outfitColor])
 
   const transform = useMemo(() => {
@@ -126,7 +126,7 @@ export function AvatarCanvas({
   config: AvatarConfig; state: HumanState; height?: number; interactive?: boolean
 }) {
   const reducedMotion = useReducedMotion()
-  const effectiveConfig = useMemo<AvatarConfig>(() => ({ ...config, ...presetPalettes[config.presetId] }), [config])
+  const effectiveConfig = useMemo<AvatarConfig>(() => config, [config])
   const [active, setActive] = useState(false)
   const supported = useMemo(() => {
     if (typeof document === 'undefined') return false

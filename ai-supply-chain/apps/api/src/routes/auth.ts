@@ -11,10 +11,9 @@ import { resolveScope } from '../modules/auth/scopeService'
 export const authRouter = Router()
 
 const loginSchema = z.object({
-  username: z.string().min(1).optional(),
-  name: z.string().min(1).optional(),
+  username: z.string().min(1, '请输入账号'),
   password: z.string().min(1, '请输入密码'),
-}).refine((data) => !!data.username || !!data.name, { message: '请输入账号' })
+})
 
 const registerSchema = z.object({
   username: z.string().min(3, '账号至少 3 个字符').max(30, '账号最多 30 个字符').regex(/^[a-zA-Z0-9_]+$/, '账号仅支持字母、数字、下划线'),
@@ -27,7 +26,7 @@ authRouter.post('/login', rateLimit('login', config.rateLimit.loginMax, 15 * 60_
   const parsed = loginSchema.safeParse(req.body)
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
 
-  const user = await findUserByName(parsed.data.username || parsed.data.name!)
+  const user = await findUserByName(parsed.data.username)
   if (!user || !bcrypt.compareSync(parsed.data.password, user.password)) {
     fail(res, 401, '用户名或密码错误'); return
   }

@@ -23,7 +23,9 @@ aiRouter.post('/chat', async (req, res) => {
 })
 
 aiRouter.post('/explain', async (req, res) => {
-  const parsed = chatSchema.safeParse({ question: `解释：${req.body.issueTitle || ''} ${req.body.question || ''}` })
+  const issueTitle = typeof req.body.issueTitle === 'string' ? req.body.issueTitle : ''
+  const question = typeof req.body.question === 'string' ? req.body.question : ''
+  const parsed = chatSchema.safeParse({ question: `解释：${issueTitle} ${question}` })
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
   const answer = await askAi({
     question: parsed.data.question,

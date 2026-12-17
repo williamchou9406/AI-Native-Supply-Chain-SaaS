@@ -10,11 +10,14 @@ interface ProgressEvent extends Record<string, unknown> {
 }
 
 const history = new Map<string, ProgressEvent[]>()
+const lastSeq = new Map<string, number>()
 
 export function publishProgress(planId: string, payload: Record<string, unknown>) {
   const events = history.get(planId) || []
+  const seq = (lastSeq.get(planId) || 0) + 1
+  lastSeq.set(planId, seq)
   const event: ProgressEvent = {
-    planId, ...payload, seq: events.length + 1, at: new Date().toISOString(),
+    planId, ...payload, seq, at: new Date().toISOString(),
   }
   events.push(event)
   if (events.length > 100) events.shift()

@@ -34,6 +34,7 @@ export default function LoginPage() {
   const login = useUIStore((s) => s.login)
 
   const doLogin = () => {
+    if (loading) return
     if (!username.trim() || !password) { setError('请输入账号和密码'); return }
     setLoading(true); setError('')
     api<LoginResponse>('/api/auth/login', {
@@ -56,6 +57,7 @@ export default function LoginPage() {
   }
 
   const doRegister = () => {
+    if (loading) return
     if (!username.trim() || !name.trim() || !password) { setError('请填写账号、姓名和密码'); return }
     if (password !== confirmPwd) { setError('两次输入的密码不一致'); return }
     setLoading(true); setError('')

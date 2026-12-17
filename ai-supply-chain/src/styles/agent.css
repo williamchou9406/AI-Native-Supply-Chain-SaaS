@@ -27,6 +27,16 @@
 .agent-drawer-head b{display:block;font-size:18px}
 .agent-drawer-head small{display:block;color:var(--text3);font-size:11px;margin-top:3px}
 .agent-drawer-head .kicker{display:block;margin-bottom:3px}
+.agent-authority{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--line);background:rgba(22,163,74,.08);font-size:10px;color:var(--text2)}
+.agent-authority b{color:#15803d;white-space:nowrap}
+.agent-authority span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agent-active-task{display:flex;align-items:center;gap:8px;padding:9px 16px;border-bottom:1px solid var(--line);background:rgba(106,91,216,.08);font-size:11px;color:var(--text2)}
+.agent-active-task span{font-size:9px;font-weight:800;color:var(--accent);background:var(--accent-soft);border-radius:999px;padding:2px 7px}
+.agent-active-task b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.agent-active-task em{font-style:normal;font-weight:800;color:var(--accent)}
+.agent-active-task.done em{color:#16a34a}
+.agent-active-task.error em{color:#dc2626}
+.agent-active-task small{color:var(--text3)}
 
 .agent-chat{display:flex;flex-direction:column;gap:12px;min-height:0;height:100%}
 .agent-chat.compact{flex:1}
@@ -64,11 +74,33 @@
 .plan-item small{grid-column:1/-1;color:var(--text3);line-height:1.5}
 .plan-nav-btn{grid-column:1/-1;justify-self:start;display:inline-flex;align-items:center;gap:4px;margin-top:5px;padding:5px 9px;border:1px solid #f59e0b;border-radius:8px;background:rgba(245,158,11,.12);color:#b45309;font-family:inherit;font-size:10px;font-weight:800;cursor:pointer;transition:background .18s ease}
 .plan-nav-btn:hover{background:rgba(245,158,11,.2)}
+.plan-evidence{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.plan-evidence span{padding:3px 7px;border-radius:999px;background:var(--chip);font-size:9px;color:var(--text3)}
+.confirm-head p{margin:4px 0;font-size:11px;color:var(--text2)}
+.confirm-checklist{display:flex;flex-direction:column;gap:6px;margin:10px 0;max-height:220px;overflow:auto}
+.confirm-check-item{display:flex;align-items:flex-start;gap:8px;padding:8px 9px;border:1px solid var(--line);border-radius:9px;background:var(--surface-solid);cursor:pointer}
+.confirm-check-item input{margin-top:2px}
+.confirm-check-item span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.confirm-check-item b{font-size:11px;color:var(--text)}
+.confirm-check-item em{font-style:normal;font-size:10px;color:var(--text3)}
+.confirm-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.confirm-actions .btn{width:auto;min-width:120px;flex:none}
+.confirm-done{display:inline-flex;align-items:center;padding:5px 9px;border-radius:999px;background:var(--chip);color:var(--text3);font-size:10px;font-weight:700;cursor:default}
 .plan-progress{font-size:11px;font-weight:800;color:var(--accent)}
 .plan-progress-track{grid-column:1/-1;height:4px;border-radius:999px;background:#e7e4f7;overflow:hidden}
 .plan-progress-track i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#6a5bd8,#8a7bff)}
-.confirm-block{display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid #c7bcff;background:rgba(106,91,216,.08);border-radius:12px;padding:10px}
+.confirm-block{display:block;border:1px solid #c7bcff;background:rgba(106,91,216,.08);border-radius:12px;padding:10px}
 .confirm-block small{display:block;color:var(--text3)}
+.fold-head{display:flex;align-items:center;justify-content:space-between;width:100%;padding:2px 0;border:0;background:none;color:var(--text2);font-family:inherit;font-size:10px;cursor:pointer}
+.fold-head span{color:var(--text3)}
+.checklist-head{margin-bottom:5px}
+.confirm-check-row{cursor:default}
+.confirm-check-item .confirm-value-input{width:100%;margin-top:4px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--text);font-family:inherit;font-size:10px}
+.confirm-check-item select.confirm-value-input{cursor:pointer;appearance:auto}
+.confirm-check-item .confirm-value-input:focus{outline:2px solid rgba(106,91,216,.28);border-color:var(--accent)}
+.confirm-summary .confirm-check-item{cursor:default}
+.edited-tag{color:var(--accent)!important;font-weight:750}
+.plan-adjust-btn{margin-top:8px}
 
 .agent-bubble.with-task-deck{max-width:100%;width:100%;white-space:normal;padding:12px}
 .task-deck-lead{margin:0 0 10px;color:var(--text2);font-size:12px;line-height:1.6}

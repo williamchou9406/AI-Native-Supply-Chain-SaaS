@@ -65,7 +65,7 @@ export async function buildTaskCards(issues: Awaited<ReturnType<typeof listIssue
       id: `task:${String(task.id)}`,
       kind: 'task',
       ...(current === 'executing' ? PRIORITY.high : PRIORITY.mid),
-      title: String(task.title || `调拨任务 ${String(task.id).slice(0, 8)}`),
+      title: String(task.title || '调拨任务'),
       summary: `任务当前状态为${statusLabel[current] || '待处理'}，需要继续推进到${statusLabel[next] || '执行中'}。`,
       suggestion: `推进至${statusLabel[next] || '执行中'}，复核回单与到店确认`,
       impact: `负责人 ${String(task.approver_name || '未指派')}`,

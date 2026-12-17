@@ -13,6 +13,24 @@ const POS_KEY = 'supply_agent_float_pos'
 const WIDTH = 88
 const HEIGHT = 124
 
+function ProactiveReminderWatcher() {
+  const pending = useAgentStore((s) => s.pendingConfirmation)
+  const pushReminder = useAgentStore((s) => s.pushReminder)
+
+  useEffect(() => {
+    if (!pending) return
+    const delays = [120_000, 180_000, 300_000, 600_000, 1_800_000]
+    const delay = delays[Math.min(pending.reminders, delays.length - 1)]
+    const timer = window.setInterval(() => {
+      const anchor = pending.lastReminderAt || pending.createdAt
+      if (Date.now() - anchor >= delay) pushReminder()
+    }, 15_000)
+    return () => window.clearInterval(timer)
+  }, [pending, pushReminder])
+
+  return null
+}
+
 function defaultPosition(): Position {
   if (typeof window === 'undefined') return { x: 0, y: 0 }
   return { x: Math.max(8, window.innerWidth - 200), y: Math.max(96, window.innerHeight - 180) }
@@ -117,6 +135,7 @@ export default function FloatingAgentHost() {
 
   return (
     <>
+      <ProactiveReminderWatcher />
       {!drawerOpen && !configOpen && (
         <div className={`floating-agent state-${humanState}`} style={style} data-testid="floating-agent">
           <button className={`floating-agent-btn ${dragging ? 'dragging' : ''}`} data-testid="floating-agent-button"

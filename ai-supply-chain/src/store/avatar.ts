@@ -33,22 +33,25 @@ interface AvatarState {
 export const useAvatarStore = create<AvatarState>((set, get) => ({
   config: load(),
   setConfig: (config) => {
-    if (typeof window !== 'undefined') window.localStorage?.setItem(KEY, JSON.stringify(config))
     set({ config })
+    if (typeof window !== 'undefined') {
+      try { window.localStorage.setItem(KEY, JSON.stringify(config)) } catch { /* 隐私模式/配额限制忽略 */ }
+    }
   },
   loadFromServer: () => {
     getAvatarConfig<{ config: AvatarConfig | null }>().then((res) => {
-      if (res.config) get().setConfig({ ...get().config, ...res.config, persona: get().config.persona })
+      if (res.config) get().setConfig({ ...get().config, ...res.config, persona: res.config.persona || get().config.persona })
     }).catch((e) => console.error('加载服务端头像配置失败', e))
   },
   save: () => {
     const config = get().config
     saveAvatarConfig<{ config: AvatarConfig }>(config).then((res) =>
-      get().setConfig({ ...res.config, persona: get().config.persona }),
+      get().setConfig({ ...res.config, persona: res.config.persona || get().config.persona }),
     ).catch((e) => console.error('保存头像配置失败', e))
   },
   generate: (preference) => {
-    generateAvatar<{ config: AvatarConfig }>(preference).then((res) => get().setConfig(res.config))
+    generateAvatar<{ config: AvatarConfig }>(preference).then((res) =>
+      get().setConfig({ ...res.config, persona: res.config.persona || get().config.persona }))
       .catch((e) => console.error('生成头像失败', e))
   },
 }))

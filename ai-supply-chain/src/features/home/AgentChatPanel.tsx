@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAgentStore } from '../../store/agent'
 import type { AgentMessage } from '../../types'
 import { AgentActionCard } from './AgentActionCard'
@@ -8,17 +8,36 @@ import VoiceController from './VoiceController'
 const quickQuestions = ['今日晨报', '分析当前风险', '临期批次有哪些', '元旦备战方案', '查看任务进度']
 
 export default function AgentChatPanel({ compact = false }: { compact?: boolean }) {
-  const { messages, thinking, send, confirm } = useAgentStore()
+  const { messages, thinking, drawerOpen, send, confirm, revisePlan, prefill, setPrefill } = useAgentStore()
   const [input, setInput] = useState('')
+  const messagesRef = useRef<HTMLDivElement>(null)
 
-  const submit = (text: string) => { if (!text.trim()) return; send(text); setInput('') }
+  useEffect(() => {
+    if (!prefill) return
+    setInput(prefill)
+    setPrefill('')
+  }, [prefill, setPrefill])
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const container = messagesRef.current
+      if (container) container.scrollTop = container.scrollHeight
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [messages.length, thinking, drawerOpen])
+
+  const submit = (text: string) => {
+    if (!text.trim()) return
+    send(text, undefined, false, compact ? 'digital_human' : 'home')
+    setInput('')
+  }
 
   return (
     <div className={`agent-chat ${compact ? 'compact' : ''}`}>
       <div className="agent-quick">
         {quickQuestions.map((q) => <button key={q} className="chip" onClick={() => submit(q)}>{q}</button>)}
       </div>
-      <div className="agent-messages">
+      <div className="agent-messages" ref={messagesRef}>
         {messages.map((m: AgentMessage) => (
           <div key={m.id} className={`agent-msg ${m.from}`}>
             <div className="agent-avatar">{m.from === 'me' ? '我' : '✦'}</div>
@@ -29,7 +48,7 @@ export default function AgentChatPanel({ compact = false }: { compact?: boolean 
                   <TaskCardList cards={m.taskCards} />
                 </>
               ) : <p>{m.text}</p>}
-              <AgentActionCard message={m} onConfirm={confirm} confirming={thinking} />
+              <AgentActionCard message={m} onConfirm={confirm} confirming={thinking} onAdjust={revisePlan} />
             </div>
           </div>
         ))}

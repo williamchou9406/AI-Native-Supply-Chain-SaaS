@@ -1,14 +1,28 @@
 import { useState } from 'react'
 
-export default function Toggle({ defaultOn = true }: { defaultOn?: boolean }) {
-  const [on, setOn] = useState(defaultOn)
+interface ToggleProps {
+  defaultOn?: boolean
+  checked?: boolean
+  onChange?: (checked: boolean) => void
+  disabled?: boolean
+  label?: string
+}
+
+export default function Toggle({ defaultOn = true, checked, onChange, disabled, label }: ToggleProps) {
+  const [internal, setInternal] = useState(defaultOn)
+  const on = checked ?? internal
   return (
     <button
       type="button"
       className={`toggle ${on ? 'on' : ''}`}
-      onClick={() => setOn(!on)}
+      onClick={() => {
+        if (disabled) return
+        if (checked === undefined) setInternal(!on)
+        onChange?.(!on)
+      }}
+      disabled={disabled}
       aria-pressed={on}
-      aria-label="开关"
+      aria-label={label || '开关'}
     />
   )
 }

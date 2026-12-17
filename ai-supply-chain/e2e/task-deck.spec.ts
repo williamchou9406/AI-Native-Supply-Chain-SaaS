@@ -34,6 +34,8 @@ test('点击任务卡后先出方案，人工授权后才标记完成且只提�
     if (req.url().includes('/api/agent/confirm') && req.method() === 'POST') confirmCalls += 1
   })
   await page.locator('.confirm-block button').last().click()
+  await expect(page.locator('.confirm-block').last()).toContainText('执行前最终确认', { timeout: 30000 })
+  await page.locator('.confirm-block button').last().click()
   await expect(card).toHaveClass(/status-done/, { timeout: 30000 })
-  expect(confirmCalls).toBe(1)
+  expect(confirmCalls).toBe(2)
 })

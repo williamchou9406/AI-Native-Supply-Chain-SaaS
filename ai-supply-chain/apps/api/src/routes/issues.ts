@@ -17,7 +17,7 @@ function rowToIssue(value: unknown) {
     metrics: JSON.parse(r.metrics as string), rootCause: r.root_cause,
     confidence: r.confidence, detectedAt: r.detected_at, status: r.status,
     ruleVersion: r.rule_version, locationId: r.location_id, skuId: r.sku_id,
-    ruleSource: 'deterministic-calculation', synthetic: r.synthetic === 1,
+    ruleSource: 'deterministic-calculation', synthetic: r.synthetic === 1 || r.synthetic === true,
   }
 }
 

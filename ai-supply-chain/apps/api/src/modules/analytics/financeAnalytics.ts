@@ -11,7 +11,8 @@ export interface FinanceSummary {
 }
 
 function change(current: number, previous: number) {
-  if (!previous) return current ? 1 : 0
+  // 无对比基数时不虚构 +100%，返回 0 表示无可用环比/同比。
+  if (!previous) return 0
   return Number(((current - previous) / previous).toFixed(3))
 }
 
@@ -35,9 +36,10 @@ export async function getFinanceSummary(tenantId: string, period: 'day' | 'week'
   const lastYear = { quantity: 0, amount: 0 }
   for (const row of rows) {
     const time = new Date(row.occurred_at as string).getTime()
-    const target = time >= currentFrom ? current
-      : time >= previousFrom ? previous
-        : time < lastYearTo ? lastYear : null
+    const target = time > now ? null
+      : time >= currentFrom ? current
+        : time >= previousFrom ? previous
+          : time < lastYearTo ? lastYear : null
     if (!target) continue
     target.quantity += Number(row.quantity)
     target.amount += Number(row.amount)

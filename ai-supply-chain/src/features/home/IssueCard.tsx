@@ -19,7 +19,9 @@ export default function IssueCards({ issues, selected, confirmed, onSelect, onAs
       </div>
       <div className="top3-grid">
         {issues.map((x, i) => (
-          <div key={x.id} className={`top-card issue ${i === selected ? 'sel' : ''}`} onClick={() => onSelect(i)}>
+          <div key={x.id} className={`top-card issue ${i === selected ? 'sel' : ''}`} onClick={() => onSelect(i)}
+            role="button" tabIndex={0} aria-pressed={i === selected}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(i) } }}>
             <span className={`badge ${confirmed[i] ? 'ok' : x.level}`}>{confirmed[i] ? '已确认' : x.badge}</span>
             <div className="t">{x.title}</div>
             <div className="v">{x.metrics?.[0]?.[1] ?? '—'} <small>{x.metrics?.[0]?.[0] ?? ''}</small></div>

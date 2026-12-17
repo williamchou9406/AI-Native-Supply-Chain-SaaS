@@ -17,6 +17,7 @@ export function generateAvatar(pref: AvatarGenerationPreference): AvatarConfig {
     ...defaults[presetId],
     expressionSet: ['idle', 'listening', 'thinking', 'speaking', 'executing', 'error'],
     voiceEnabled: true,
+    persona: pref.tone === 'professional' ? 'professional' : pref.tone === 'lively' ? 'playful' : 'warm',
   } as AvatarConfig
 }
 
@@ -29,22 +30,25 @@ export async function getAvatar(tenantId: string, userId: string): Promise<Avata
     primaryColor: r.primary_color as string, accentColor: r.accent_color as string, hairColor: r.hair_color as string,
     outfitColor: r.outfit_color as string, accessory: r.accessory as AvatarConfig['accessory'],
     expressionSet: JSON.parse(r.expression_set as string), voiceEnabled: Number(r.voice_enabled) === 1,
+    persona: (r.persona as AvatarConfig['persona']) || 'playful',
   }
 }
 
 export async function saveAvatar(tenantId: string, userId: string, config: AvatarConfig): Promise<AvatarConfig> {
   const now = new Date().toISOString()
-  const existing = await db.query('SELECT id FROM user_avatars WHERE tenant_id=? AND user_id=? LIMIT 1', [tenantId, userId])
   const values = [config.name, config.presetId, config.assetType, config.primaryColor, config.accentColor,
     config.hairColor, config.outfitColor, config.accessory, JSON.stringify(config.expressionSet),
-    config.voiceEnabled ? 1 : 0, now]
-  if (existing.length) {
-    await db.execute(`UPDATE user_avatars SET name=?,preset_id=?,asset_type=?,primary_color=?,accent_color=?,hair_color=?,
-      outfit_color=?,accessory=?,expression_set=?,voice_enabled=?,updated_at=? WHERE id=?`, [...values, existing[0].id])
-  } else {
-    await db.execute(`INSERT INTO user_avatars(id,tenant_id,user_id,name,preset_id,asset_type,primary_color,accent_color,
-      hair_color,outfit_color,accessory,expression_set,voice_enabled,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), tenantId, userId, ...values, now])
-  }
+    config.voiceEnabled ? 1 : 0, config.persona || 'playful', now]
+  await db.transaction(async (tx) => {
+    const existing = await tx.query('SELECT id FROM user_avatars WHERE tenant_id=? AND user_id=? LIMIT 1', [tenantId, userId])
+    if (existing.length) {
+      await tx.execute(`UPDATE user_avatars SET name=?,preset_id=?,asset_type=?,primary_color=?,accent_color=?,hair_color=?,
+        outfit_color=?,accessory=?,expression_set=?,voice_enabled=?,persona=?,updated_at=? WHERE id=?`, [...values, existing[0].id])
+    } else {
+      await tx.execute(`INSERT INTO user_avatars(id,tenant_id,user_id,name,preset_id,asset_type,primary_color,accent_color,
+        hair_color,outfit_color,accessory,expression_set,voice_enabled,persona,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), tenantId, userId, ...values, now])
+    }
+  })
   return config
 }

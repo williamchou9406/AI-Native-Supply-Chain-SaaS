@@ -51,6 +51,7 @@ export function useIssues() {
 
   useEffect(() => {
     if (!USE_API) return
+    let active = true
     api<ApiIssue[]>('/api/issues?status=open')
       .then(async (rows) => {
         if (!Array.isArray(rows)) throw new Error('预警数据格式异常')
@@ -69,10 +70,11 @@ export function useIssues() {
             }
           } catch (e) { console.error('预取方案失败', e) }
         }))
-        setIssues(mapped.length ? mapped : mockIssues)
+        if (active) setIssues(mapped.length ? mapped : mockIssues)
       })
-      .catch((e) => { console.error('获取预警失败，回退 mock', e); setError('API 不可用，使用演示数据') })
-      .finally(() => setLoading(false))
+      .catch((e) => { if (active) { console.error('获取预警失败，回退 mock', e); setError('API 不可用，使用演示数据') } })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [])
 
   return { issues, loading, error }

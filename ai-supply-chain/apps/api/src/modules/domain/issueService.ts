@@ -31,6 +31,7 @@ export async function listSolutions(issueId: string, limit = 3) {
 export async function confirmIssue(user: AuthUser, issueId: string, solutionId: string, action: 'confirm' | 'reject') {
   const issue = await getIssue(user.tenantId, issueId)
   if (!issue) return { ok: false as const, code: 404, message: '预警不存在或无权访问' }
+  if (issue.status === 'rejected') return { ok: false as const, code: 409, message: '该预警已驳回，不能再次确认' }
   const scope = await resolveScope(user)
   if (!withinScope(scope, issue.location_id)) {
     return { ok: false as const, code: 403, message: '超出当前数据权限范围' }

@@ -49,7 +49,8 @@ export default function LogisticsPage() {
           <div className="card" style={{ marginBottom: 16 }}>
             <h3><span className="tag chang-bg">🔗</span>货的全链路闭环（点击环节看数据口径）</h3>
             <div className="flowline">
-              {data.chain.map((item, i) => <div key={item[0]} className={`step ${i < 5 ? 'done' : i === 5 ? 'active' : ''}`} onClick={() => setChainIdx(i)}><span className="arrow">→</span><div className="si">{item[0]}</div><div className="sn">{item[1]}</div><div className="sd">{item[2]}</div></div>)}
+              {data.chain.map((item, i) => <div key={item[0]} className={`step ${i < 5 ? 'done' : i === 5 ? 'active' : ''}`} onClick={() => setChainIdx(i)}
+                role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setChainIdx(i) } }}><span className="arrow">→</span><div className="si">{item[0]}</div><div className="sn">{item[1]}</div><div className="sd">{item[2]}</div></div>)}
             </div>
             <div className="step-detail"><b>第 {c[0]} 环 · {c[1]}</b>：{c[2]}<br />回执系统：{c[3]}。每一环都有系统回执，AI 只做感知、诊断与建议，关键动作由有权者确认后写回。</div>
           </div>
@@ -57,7 +58,8 @@ export default function LogisticsPage() {
             <div className="card"><h3><span className="tag chang-bg">🚚</span>在途运单（点击追踪）</h3>
               {shipments.length === 0 ? <div className="side-note">当前权限范围内没有运单。</div> : (
                 <div className="scroll"><table className="tbl"><thead><tr><th>运单</th><th>线路</th><th>货品 / 数量</th><th>ETA</th><th>状态</th></tr></thead><tbody>
-                  {shipments.map((s) => <tr key={s.id} className="click" onClick={() => setShipCode(s.code)}><td><b>{s.code}</b></td><td><div className="route">{s.from} <i>→</i> {s.to}</div></td><td>{s.sku} · {s.quantity}</td><td>{s.eta}</td><td><span className={`st ${statusClass(s.status)}`}>{s.status}</span><div className="track"><i style={{ width: `${s.progress}%` }} /></div></td></tr>)}
+                  {shipments.map((s) => <tr key={s.id} className="click" onClick={() => setShipCode(s.code)}
+                    tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShipCode(s.code) } }}><td><b>{s.code}</b></td><td><div className="route">{s.from} <i>→</i> {s.to}</div></td><td>{s.sku} · {s.quantity}</td><td>{s.eta}</td><td><span className={`st ${statusClass(s.status)}`}>{s.status}</span><div className="track"><i style={{ width: `${s.progress}%` }} /></div></td></tr>)}
                 </tbody></table></div>
               )}
             </div>

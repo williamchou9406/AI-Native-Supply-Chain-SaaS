@@ -47,7 +47,8 @@ export default function VenuePage() {
                 <span className="chip ai">✦ 库位热力来自库存快照</span>
               </div>
               <div className="floor"><div className="floor-grid">
-                {d.shelf.map((quan, i) => <div key={i} className={`shelf ${quan < 25 ? 'bad' : quan < 60 ? 'warn' : ''}`} data-q={quan} style={{ outline: i === drillIdx ? '2px solid var(--text)' : 'none' }} onClick={() => setDrillIdx(i)} />)}
+                {d.shelf.map((quan, i) => <div key={i} className={`shelf ${quan < 25 ? 'bad' : quan < 60 ? 'warn' : ''}`} data-q={quan} style={{ outline: i === drillIdx ? '2px solid var(--text)' : 'none' }} onClick={() => setDrillIdx(i)}
+                  role="button" tabIndex={0} aria-label={`库位 ${i + 1}，库存 ${quan}`} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setDrillIdx(i) } }} />)}
               </div></div>
               <div className="floor-legend">
                 <span><i style={{ background: 'var(--chang)' }} />正常</span>

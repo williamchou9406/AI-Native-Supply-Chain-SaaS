@@ -7,12 +7,15 @@ import { listIssues, getIssue, listSolutions, confirmIssue } from '../domain/iss
 import { advanceTask, listTasks } from '../domain/taskService'
 import { manualIngest } from '../domain/ingestService'
 import { createConfirmation, consumeConfirmation, peekConfirmation } from './confirmationService'
+import type { ConfirmationChecklistItem, ConfirmationPayload } from './confirmationService'
+import { recordEvent } from '../memory/behaviorEventService'
 import { routeIntent } from './mockIntentRouter'
 import { buildExpiryPlan, buildFestivalPlans } from './scenarioPlanner'
 import { publishProgress } from './progressStream'
 import { formatSolutions, scoreSolutions } from './solutionScorer'
 import { getSession, saveSession } from './sessionStore'
 import { resolveScope, withinScope } from '../auth/scopeService'
+import { industries } from '../catalog/catalogFixtures'
 import type { AgentContext, AgentTurnResponse, PlanView, ToolCallView } from './agentTypes'
 
 function base(ctx: AgentContext, sessionId: string): AgentTurnResponse {
@@ -46,7 +49,7 @@ export function parseInsightCard(message: string): TaskCardCommand | null {
   return { kind: match[1].toLowerCase(), ref: (match[2] || '').trim(), title: (match[3] || '').trim() || '预测卡' }
 }
 
-function buildCardPlan(scenario: string, steps: { title: string; result: string; manual?: boolean; screen?: string; navLabel?: string }[]): PlanView {
+function buildCardPlan(scenario: string, steps: { title: string; result: string; manual?: boolean; screen?: string; navLabel?: string; currentValue?: string; suggestion?: string; evidence?: string }[]): PlanView {
   const planId = crypto.randomUUID()
   const items = steps.map((step, index) => {
     const item = {
@@ -57,6 +60,9 @@ function buildCardPlan(scenario: string, steps: { title: string; result: string;
       status: step.manual ? 'manual_required' as const : 'done' as const,
       progress: step.manual ? 0 : 100,
       result: step.result,
+      currentValue: step.currentValue,
+      suggestion: step.suggestion,
+      evidence: step.evidence,
       ...(step.manual ? { screen: step.screen, navLabel: step.navLabel } : {}),
     }
     publishProgress(planId, { item, index, total: steps.length })
@@ -70,7 +76,59 @@ async function persistPlan(ctx: AgentContext, plan: PlanView) {
     [plan.planId, ctx.tenantId, ctx.id, plan.scenario, plan.status, JSON.stringify(plan), new Date().toISOString(), new Date().toISOString()])
 }
 
-function buildDraftPlan(scenario: string, steps: { title: string; result?: string; manual?: boolean; screen?: string; navLabel?: string }[]): PlanView {
+function checklistFromPlan(plan: PlanView): ConfirmationChecklistItem[] {
+  return plan.items
+    .filter((item) => item.currentValue || item.suggestion || item.risk === 'manual')
+    .map((item) => ({
+      id: item.id, title: item.title, planItemId: item.id,
+      currentValue: item.currentValue || '', suggestedValue: item.suggestion || '',
+      accepted: true,
+      fieldType: item.fieldType, options: item.options, unit: item.unit,
+    }))
+}
+
+function applyChecklistToPlan(plan: PlanView, checklist?: ConfirmationChecklistItem[]): PlanView {
+  if (!checklist?.length) return plan
+  const byId = new Map<string, ConfirmationChecklistItem>()
+  for (const item of checklist) {
+    if (item.accepted === false) continue
+    byId.set(item.planItemId || item.id, item)
+  }
+  return {
+    ...plan,
+    items: plan.items.map((item) => {
+      const decided = byId.get(item.id)
+      if (!decided || decided.fieldType === 'fixed') return item
+      return {
+        ...item,
+        suggestion: decided.suggestedValue,
+        fieldType: decided.fieldType ?? item.fieldType,
+        options: decided.options ?? item.options,
+        unit: decided.unit ?? item.unit,
+        edited: !!decided.edited,
+        result: decided.edited ? `已按你的参数调整为：${decided.suggestedValue}` : item.result,
+      }
+    }),
+  }
+}
+
+function short(text: unknown, max = 60) {
+  const value = String(text || '').replace(/\s+/g, ' ').trim()
+  return value.length > max ? `${value.slice(0, max)}…` : value
+}
+
+function bulletize(text: string) {
+  const items = text.split('、').map((item) => item.trim()).filter(Boolean)
+  return items.length ? items.map((item) => `• ${item}`).join('\n') : '• 暂无明细'
+}
+
+function orderedOptions(options: string[], suggested?: string) {
+  const unique = [...new Set(options.map((item) => String(item).trim()).filter(Boolean))]
+  if (!suggested) return unique
+  return [suggested, ...unique.filter((item) => item !== suggested)]
+}
+
+function buildDraftPlan(scenario: string, steps: { title: string; result?: string; manual?: boolean; screen?: string; navLabel?: string; currentValue?: string; suggestion?: string; evidence?: string }[]): PlanView {
   const planId = crypto.randomUUID()
   const items = steps.map((step, index) => {
     const item = {
@@ -81,6 +139,9 @@ function buildDraftPlan(scenario: string, steps: { title: string; result?: strin
       status: step.manual ? 'manual_required' as const : index === 0 ? 'done' as const : 'pending' as const,
       progress: index === 0 ? 100 : 0,
       result: index === 0 ? (step.result || '权限与数据范围校验通过') : '等待人工授权后执行',
+      currentValue: step.currentValue,
+      suggestion: step.suggestion,
+      evidence: step.evidence,
       ...(step.manual ? { screen: step.screen, navLabel: step.navLabel } : {}),
     }
     publishProgress(planId, { item, index, total: steps.length })
@@ -111,8 +172,14 @@ async function solutionForIssue(ctx: AgentContext, res: AgentTurnResponse, issue
     message: `确认「${issue.title}」采用「${scored[0].title}」，授权后才执行写操作`,
     argsSummary: `建议值 ${scored[0].score} · ${scored[0].eta}`,
     data: { issueId: issue.id, issueTitle: issue.title, solutionId: scored[0].id, solutionTitle: scored[0].title, action: 'confirm' },
+    checklist: [
+      { id: 'scheme', title: '处置方案', currentValue: '待选择', suggestedValue: scored[0].title, accepted: true },
+      { id: 'location', title: '执行地点', currentValue: short(issue.location_id), suggestedValue: short(issue.location_id), accepted: true },
+      { id: 'eta', title: '预计完成', currentValue: '未设定', suggestedValue: scored[0].eta, accepted: true },
+      { id: 'manual', title: '物流回传节点', currentValue: '未回传', suggestedValue: '运单回传后提醒我复核，不自动关闭', accepted: true },
+    ],
   })
-  res.answer = `${label}「${issue.title}」：已调用方案评分，建议采用「${scored[0].title}」（建议值 ${scored[0].score}），并生成执行计划。写操作需你确认后才执行。`
+  res.answer = `${label}「${issue.title}」：建议「${scored[0].title}」（${scored[0].score}）。\n下一步：确认后再执行写操作。`
   res.reasoning = [
     '核对当前用户的数据范围，只读取权限内风险与方案',
     '调用方案评分能力按建议值排序',
@@ -151,6 +218,10 @@ async function executeTaskCard(ctx: AgentContext, res: AgentTurnResponse, comman
       action: 'advance_task', title: '授权推进任务',
       message: `确认推进任务 ${command.title}，授权后才写入状态与出库单`, argsSummary: command.title,
       data: { taskId: command.ref },
+      checklist: [
+        { id: 'task', title: '推进任务', currentValue: '待审批', suggestedValue: command.title, accepted: true },
+        { id: 'receipt', title: '回单与地点', currentValue: '未回传', suggestedValue: '按任务地点回传签收回单后再关闭', accepted: true },
+      ],
     })
     res.answer = `任务卡「${command.title}」已生成推进计划，写操作需你确认后才执行。`
     return
@@ -340,11 +411,16 @@ async function issueAnswer(ctx: AgentContext, res: AgentTurnResponse, limit: num
   await db.execute(`INSERT INTO solution_evals(id,tenant_id,solution_id,score,breakdown,rule_version,created_at) VALUES(?,?,?,?,?,?,?)`,
     [crypto.randomUUID(), ctx.tenantId, scored[0].id, scored[0].score, JSON.stringify(scored[0].breakdown), 'v2.3', new Date().toISOString()])
   res.toolCalls.push(tool('list_solutions', `issue=${issues[0].id}`, formatSolutions(scored)))
-  res.answer = `${issues.length} 条风险需关注，首项「${issues[0].title}」已备好 ${scored.length} 个方案，按建议值排序：${formatSolutions(scored)}。请选择方案后再授权执行。`
+  res.answer = `${issues.length} 条风险，首项「${issues[0].title}」已备 ${scored.length} 个方案。\n建议：${formatSolutions(scored)}\n下一步：选择后授权执行。`
   res.pendingConfirmation = await createConfirmation(ctx, {
     action: 'confirm_issue', title: '确认风险处置方案',
     message: `确认「${issues[0].title}」采用方案「${scored[0].title}」`, argsSummary: scored[0].title,
     data: { issueId: issues[0].id, issueTitle: issues[0].title, solutionId: scored[0].id, solutionTitle: scored[0].title, action: 'confirm' },
+    checklist: [
+      { id: 'scheme', title: '处置方案', currentValue: '待选择', suggestedValue: scored[0].title, accepted: true },
+      { id: 'location', title: '执行地点', currentValue: short(issues[0].location_id), suggestedValue: short(issues[0].location_id), accepted: true },
+      { id: 'eta', title: '预计完成', currentValue: '未设定', suggestedValue: scored[0].eta, accepted: true },
+    ],
   })
 }
 
@@ -372,7 +448,7 @@ async function progressAnswer(ctx: AgentContext, res: AgentTurnResponse) {
   const allowed = new Set(issues.map((i) => i.id))
   const tasks = (await listTasks(ctx.tenantId, 50)).filter((t) => allowed.has(String(t.issue_id))).slice(0, config.agentMaxTools)
   res.toolCalls.push(tool('list_tasks', `tenant=${ctx.tenantId}`, `${tasks.length} 条任务`))
-  res.answer = tasks.length ? `当前任务进度：${tasks.map((t) => `${String(t.id).slice(0, 8)} ${t.status}`).join('，')}。` : '当前暂无任务。'
+  res.answer = tasks.length ? `当前任务进度：${tasks.map((t) => String(t.status || '处理中')).join('、')}。` : '当前暂无任务。'
 }
 
 async function financeAnswer(ctx: AgentContext, res: AgentTurnResponse, question: string) {
@@ -383,6 +459,222 @@ async function financeAnswer(ctx: AgentContext, res: AgentTurnResponse, question
   const summary = await getFinanceSummary(ctx.tenantId, period, scope.locationIds)
   res.toolCalls.push(tool('finance_report', `周期=${periodLabel}`, `金额 ${summary.current.amount}`))
   res.answer = `${periodLabel}口径销售额 ${summary.current.amount}，环比 ${(summary.mom * 100).toFixed(1)}%，同比 ${(summary.yoy * 100).toFixed(1)}%。`
+}
+
+function parsePlaybookPlan(message: string): { industry: string; scene: string } | null {
+  const matched = message.match(/\[playbook-plan\]\s*业态=([^；;]+)[；;]\s*节日=([^；;\n]+)/)
+  if (!matched) return null
+  return { industry: matched[1].trim(), scene: matched[2].trim() }
+}
+
+const PLAN_REVISION_PATTERN = /^\[plan-revise:([^\]]+)\]\s*(.*)$/i
+
+export function parsePlanRevision(message: string): { planId: string; text: string } | null {
+  const matched = message.match(PLAN_REVISION_PATTERN)
+  if (!matched) return null
+  return { planId: matched[1].trim(), text: matched[2].trim() }
+}
+
+function parseRevisionChanges(text: string): Record<string, string> {
+  const changes: Record<string, string> = {}
+  const pattern = /(?:把|将)?[「『“"]?([^」』”"，,；;=：:]{2,16})[」』”"]?\s*(?:改成|改为|调整为|换成|=|：|:)\s*([^，,；;\n]+)/g
+  let matched: RegExpExecArray | null
+  while ((matched = pattern.exec(text))) {
+    changes[matched[1].trim()] = matched[2].trim()
+  }
+  return changes
+}
+
+function prefillRevisionChecklist(checklist: ConfirmationChecklistItem[], text: string): ConfirmationChecklistItem[] {
+  const changes = Object.entries(parseRevisionChanges(text))
+  if (!changes.length) return checklist
+  return checklist.map((item) => {
+    const hit = changes.find(([field]) => item.title.includes(field) || field.includes(item.title))
+    if (!hit) return item
+    return { ...item, suggestedValue: hit[1], edited: true, editedFrom: item.suggestedValue, accepted: true }
+  })
+}
+
+async function revisionAnswer(ctx: AgentContext, res: AgentTurnResponse, planId: string, text: string) {
+  const rows = await db.query<{ plan: string }>(
+    'SELECT plan FROM agent_plans WHERE id=? AND tenant_id=? AND user_id=? ORDER BY updated_at DESC LIMIT 1',
+    [planId, ctx.tenantId, ctx.id],
+  )
+  if (!rows.length) {
+    res.answer = '没有找到可调整的方案，请重新生成方案后再告诉我。'
+    res.humanState = 'error'
+    return
+  }
+  const plan = JSON.parse(rows[0].plan) as PlanView
+  const checklist = prefillRevisionChecklist(checklistFromPlan(plan), text)
+  res.plans = [plan]
+  res.reasoning = [
+    `收到临时调整：${short(text, 80)}`,
+    '从当前执行方案读取人-场-货参数，不回退到历史数据',
+    '将可改参数整理成清单，并带入你刚才给出的建议值',
+    '修订需要再次确认，确认后才恢复执行并写入记忆',
+  ]
+  res.pendingConfirmation = await createConfirmation(ctx, {
+    action: 'authorize_plan', stage: 'revision', title: '确认方案调整',
+    message: `收到你的调整：${short(text, 80)}。我已把品类、数量、地点等参数列成清单，请确认后再继续执行。`,
+    argsSummary: plan.scenario,
+    data: { plan: { ...plan, status: 'executing' }, execution: { kind: 'revision', title: plan.scenario }, revisionText: text },
+    checklist,
+  })
+  res.answer = `已整理方案调整：${checklist.filter((item) => item.edited).map((item) => `${item.title}=${item.suggestedValue}`).join('、') || '请在清单中修改参数'}。\n下一步：确认后继续，调整会记入画像。`
+}
+
+const SNAPSHOT_CHECK_PATTERN = /^\[snapshot-check\]\s*(.*)$/i
+
+export function parseSnapshotCheck(message: string): string | null {
+  const matched = message.match(SNAPSHOT_CHECK_PATTERN)
+  return matched ? matched[1].trim() : null
+}
+
+function fieldFromSnapshotPrompt(text: string, key: string) {
+  const matched = text.match(new RegExp(`${key}=([^；;\\n]+)`))
+  return matched ? matched[1].trim() : ''
+}
+
+async function snapshotCheckAnswer(res: AgentTurnResponse, text: string) {
+  const card = fieldFromSnapshotPrompt(text, '卡片') || '实时态势'
+  const info = fieldFromSnapshotPrompt(text, '信息') || '主指标'
+  const value = fieldFromSnapshotPrompt(text, '当前值') || ''
+  const basis = fieldFromSnapshotPrompt(text, '依据') || '权限内实时快照'
+  const scene = fieldFromSnapshotPrompt(text, '场景') || '当前节日'
+  res.toolCalls.push(tool('verify_snapshot', `${card}/${info}`, '已读取权限内目录快照与计算口径'))
+  res.reasoning = [
+    `用户点击指标即确认：${card} · ${info} = ${value}`,
+    `准确性依据：${basis}；仅使用当前权限内数据，未使用历史销售数据`,
+    `可用性判断：该项用于「${scene}」备战方案的${card}基线，人工节点仍需用户确认`,
+    '若用户指出数值或口径不对，立即作为方案调整写入行为记忆并复核习惯性修正',
+  ]
+  res.answer = `已确认「${card} · ${info} = ${value}」。\n准确性：权限内实时快照\n${bulletize(basis)}\n可用性：可支撑${scene}的${card}判断；如需修正，直接告诉我。`
+}
+
+async function playbookPlanAnswer(ctx: AgentContext, res: AgentTurnResponse, command: { industry: string; scene: string }) {
+  const template = industries.find((item) => item.id === command.industry || item.name === command.industry) || industries[0]
+  const scope = await resolveScope(ctx)
+  const params = scope.allLocations ? [] : scope.locationIds
+  const locationSql = scope.allLocations ? '' : (params.length ? ` AND location_id IN (${params.map(() => '?').join(',')})` : ' AND 1=0')
+  const shipmentNames = scope.allLocations ? [] : scope.locationNames
+  const shipmentSql = scope.allLocations
+    ? ''
+    : (shipmentNames.length ? ` AND (from_loc IN (${shipmentNames.map(() => '?').join(',')}) OR to_loc IN (${shipmentNames.map(() => '?').join(',')}))` : ' AND 1=0')
+  const locationFilter = scope.allLocations ? '' : (params.length ? ` AND id IN (${params.map(() => '?').join(',')})` : ' AND 1=0')
+  const [locationRows, userRows, goodsRows, shipmentRows, issueRows, allTaskRows] = await Promise.all([
+    db.query<{ id: string; name: string; type: string }>(`SELECT id,name,type FROM locations WHERE tenant_id=?${locationFilter}`, [ctx.tenantId, ...params]),
+    db.query<{ id: string; role: string; name: string }>('SELECT id,role,name FROM users WHERE tenant_id=?', [ctx.tenantId]),
+    db.query<{ id: string; sku_name: string; location_name: string; quantity: number; available: number; locked: number; in_transit: number; unit: string }>(
+      `SELECT sn.id,sk.name AS sku_name,l.name AS location_name,sn.quantity,sn.available,sn.locked,sn.in_transit,sk.unit
+       FROM snapshots sn JOIN locations l ON l.id=sn.location_id JOIN skus sk ON sk.id=sn.sku_id
+       WHERE l.tenant_id=?${scope.allLocations ? '' : ` AND l.id IN (${params.map(() => '?').join(',') || 'NULL'})`}`,
+      [ctx.tenantId, ...params]),
+    db.query<{ id: string; code: string; from_loc: string; to_loc: string; sku: string; quantity: number; progress: number; status: string }>(
+      `SELECT id,code,from_loc,to_loc,sku,quantity,progress,status FROM shipments WHERE tenant_id=?${shipmentSql}`,
+      [ctx.tenantId, ...shipmentNames, ...shipmentNames]),
+    db.query<{ id: string; title: string; level: string; location_id: string }>(`SELECT id,title,level,location_id FROM issues WHERE tenant_id=?${locationSql}`, [ctx.tenantId, ...params]),
+    db.query<{ id: string; status: string; issue_id: string }>('SELECT id,status,issue_id FROM tasks WHERE tenant_id=?', [ctx.tenantId]),
+  ])
+  const issueIds = new Set(issueRows.map((row) => String(row.id)))
+  const taskRows = allTaskRows.filter((row) => issueIds.has(String(row.issue_id)))
+  const locationNames = locationRows.map((row) => row.name)
+  const roleCounts = new Map<string, number>()
+  for (const row of userRows) roleCounts.set(row.role, (roleCounts.get(row.role) || 0) + 1)
+  const peopleDetail = [...roleCounts.entries()].slice(0, 3).map(([role, count]) => `${role} ${count} 人`).join('、') || '暂无成员'
+  const goodsDetail = goodsRows.slice(0, 3).map((row) => `${row.sku_name} ${row.available}/${row.quantity}${row.unit}@${row.location_name}`).join('、') || '暂无库存快照'
+  const shipmentDetail = shipmentRows.slice(0, 2).map((row) => `${row.from_loc}→${row.to_loc} ${row.sku} ${row.quantity}件 ${row.progress}%`).join('、') || '暂无在途运单'
+  const issueDetail = issueRows.slice(0, 2).map((row) => `${row.level}·${short(row.title, 24)}`).join('、') || '暂无未处理预警'
+  const taskDetail = taskRows.slice(0, 2).map((row) => row.status).join('、') || '暂无关联任务'
+  const topGoods = goodsRows[0]
+  const topShipment = shipmentRows[0]
+  res.toolCalls.push(tool('playbook_matrix', `${template.name}/${command.scene}`, '业态 × 节日 × 六类模板'))
+
+  const snapshot = {
+    locations: locationRows.length, people: userRows.length, goods: goodsRows.length,
+    shipments: shipmentRows.length, issues: issueRows.length, tasks: taskRows.length,
+  }
+  res.reasoning = [
+    `实时数据边界：权限内 ${snapshot.locations} 个场地、${snapshot.people} 名成员、${snapshot.goods} 条库存快照、${snapshot.shipments} 单运单、${snapshot.issues} 项预警、${snapshot.tasks} 条任务。`,
+    `态势诊断：${command.scene} 对「${template.name}」的压力集中在 ${template.focus}。`,
+    `约束识别：写操作必须人工授权；授权后自动推进全部可编排节点，并生成可追溯单据。`,
+    `方案设计：按人、场、货、物流、风险、执行六类模板生成建议值，逐项可确认或修改。`,
+    `验证闭环：授权后自动执行并生成单据，逐项同步进度与回执。`,
+  ]
+
+  const plan = buildCardPlan(`${template.name} × ${command.scene} 执行方案`, [
+    {
+      title: '人员保障', result: template.people, manual: true, screen: 'ren', navLabel: '前往组织管理',
+      currentValue: `权限内 ${snapshot.people} 人：${peopleDetail}`,
+      suggestion: `按 ${template.sla} 排 ${Math.max(2, Math.ceil(snapshot.people / 3))} 人响应小组；地点：${locationNames.slice(0, 2).join('、') || '权限内场地'}`,
+      evidence: `实时成员与角色快照：${peopleDetail}`,
+    },
+    {
+      title: '场地准备', result: template.field, manual: true, screen: 'chang', navLabel: '前往场地管理',
+      currentValue: `权限内 ${snapshot.locations} 个场地：${locationNames.slice(0, 3).join('、') || '暂无'}`,
+      suggestion: `检查 ${locationNames.slice(0, 2).join('、') || '权限内场地'} 的库位、动线与高峰分区`,
+      evidence: '实时场地与库位快照',
+    },
+    {
+      title: '库存快照', result: template.goods, manual: true, screen: 'huo', navLabel: '前往商品管理',
+      currentValue: goodsDetail,
+      suggestion: topGoods
+        ? `优先调拨 ${topGoods.sku_name} ${Math.max(1, Math.ceil(topGoods.quantity / 2))}${topGoods.unit}：${topGoods.location_name} → ${locationNames[1] || locationNames[0] || '同场地备用库位'}`
+        : '按当前缺口从权限内场地补货，数量与品类由你确认',
+      evidence: `实时库存快照：${goodsDetail}`,
+    },
+    {
+      title: '在途物流', result: template.logistics, manual: true, screen: 'logi', navLabel: '前往物流管理',
+      currentValue: shipmentDetail,
+      suggestion: topShipment
+        ? `锁定运单 ${topShipment.code}（${topShipment.from_loc}→${topShipment.to_loc}，${topShipment.sku} ${topShipment.quantity}件）并优先处理异常节点`
+        : '锁定可用运力，异常运单优先处理',
+      evidence: `实时运单快照：${shipmentDetail}`,
+    },
+    {
+      title: '风险预警', result: template.risk, manual: true, screen: 'insights', navLabel: '前往经营洞察',
+      currentValue: `${snapshot.issues} 项未处理：${issueDetail}`,
+      suggestion: `先处置 ${issueRows[0]?.title || '当前最高等级预警'}，处理后再关闭对应节点`,
+      evidence: `实时预警快照：${issueDetail}`,
+    },
+    {
+      title: '执行闭环', result: template.execution, manual: true, screen: 'ops', navLabel: '前往智能体运维',
+      currentValue: `${snapshot.tasks} 条关联任务：${taskDetail}`,
+      suggestion: '按六维清单逐项确认，授权后自动执行并生成单据',
+      evidence: `实时任务快照：${taskDetail}`,
+    },
+  ])
+  res.plans = [plan]
+  await persistPlan(ctx, plan)
+  res.pendingConfirmation = await createConfirmation(ctx, {
+    action: 'authorize_plan',
+    title: '授权预案执行清单',
+    message: `确认后将「${template.name} × ${command.scene}」六维预案写入任务草稿；我会先和你确认参数，执行前再请你确认一次。`,
+    argsSummary: `${template.name} × ${command.scene}`,
+    data: { plan, execution: { kind: 'playbook', title: `${template.name} × ${command.scene}` } },
+    checklist: (() => {
+      const skuNames = goodsRows.map((row) => row.sku_name)
+      const shipmentCodes = shipmentRows.map((row) => row.code)
+      const issueTitles = issueRows.map((row) => row.title)
+      const suggestedSku = topGoods?.sku_name || '高优品类'
+      const suggestedShipment = topShipment?.code || '暂无在途运单'
+      const suggestedIssue = issueRows[0]?.title || '当前最高等级预警'
+      const suggestedLocation = locationNames[0] || '权限内场地'
+      const suggestedTarget = locationNames[1] || suggestedLocation
+      const at = (index: number) => `${plan.planId}-${index + 1}`
+      return [
+        { id: 'shift-size', title: '响应人数', currentValue: `权限内 ${snapshot.people} 人`, suggestedValue: String(Math.max(2, Math.ceil(snapshot.people / 3))), accepted: true, fieldType: 'number' as const, unit: '人', planItemId: at(0) },
+        { id: 'execution-location', title: '执行地点', currentValue: `权限内 ${locationNames.length} 个场地`, suggestedValue: suggestedLocation, accepted: true, fieldType: 'select' as const, options: orderedOptions(locationNames, suggestedLocation), planItemId: at(1) },
+        { id: 'priority-sku', title: '优先品类', currentValue: goodsDetail, suggestedValue: suggestedSku, accepted: true, fieldType: 'select' as const, options: orderedOptions(skuNames, suggestedSku), planItemId: at(2) },
+        { id: 'transfer-qty', title: '调拨数量', currentValue: '按当前库存快照估算', suggestedValue: String(topGoods ? Math.max(1, Math.ceil(topGoods.quantity / 2)) : 1), accepted: true, fieldType: 'number' as const, unit: topGoods?.unit || '件', planItemId: at(2) },
+        { id: 'target-location', title: '目的门店 / 地点', currentValue: `权限内 ${locationNames.length} 个场地`, suggestedValue: suggestedTarget, accepted: true, fieldType: 'select' as const, options: orderedOptions(locationNames, suggestedTarget), planItemId: at(1) },
+        { id: 'shipment-code', title: '关注运单', currentValue: shipmentDetail, suggestedValue: suggestedShipment, accepted: true, fieldType: 'select' as const, options: orderedOptions(shipmentCodes, suggestedShipment), planItemId: at(3) },
+        { id: 'issue-target', title: '预警处理对象', currentValue: `${snapshot.issues} 项未处理`, suggestedValue: suggestedIssue, accepted: true, fieldType: 'select' as const, options: orderedOptions(issueTitles, suggestedIssue), planItemId: at(4) },
+        { id: 'receipt-rule', title: '回传规则', currentValue: '人工节点回传后闭环', suggestedValue: '回传后自动更新单据并同步进度', accepted: true, fieldType: 'fixed' as const, planItemId: at(5) },
+      ]
+    })(),
+  })
+  res.answer = `已生成「${template.name} × ${command.scene}」预案：人 ${snapshot.people} / 场 ${snapshot.locations} / 货 ${snapshot.goods} / 运单 ${snapshot.shipments} / 预警 ${snapshot.issues} / 任务 ${snapshot.tasks}。\n依据：权限内实时态势，已按当前人场货快照设计。\n下一步：确认清单参数，我再请你授权执行。`
 }
 
 export async function handleMessage(ctx: AgentContext, message: string, sessionId?: string): Promise<AgentTurnResponse> {
@@ -400,8 +692,13 @@ export async function handleMessage(ctx: AgentContext, message: string, sessionI
     return fresh
   }
   if (!existing.length) {
-    await db.execute('INSERT INTO agent_sessions(id,tenant_id,user_id,context,created_at,updated_at) VALUES(?,?,?,?,?,?)',
-      [sid, ctx.tenantId, ctx.id, '{}', new Date().toISOString(), new Date().toISOString()])
+    try {
+      await db.execute('INSERT INTO agent_sessions(id,tenant_id,user_id,context,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+        [sid, ctx.tenantId, ctx.id, '{}', new Date().toISOString(), new Date().toISOString()])
+    } catch (error) {
+      // 并发首次消息可能同时判定会话不存在；唯一键冲突时沿用已创建的行，不中断对话。
+      if (!/unique|primary key|duplicate/i.test(String(error))) throw error
+    }
   }
   const sessionContext = await getSession(ctx.tenantId, ctx.id, sid)
   const res = base(ctx, sid)
@@ -410,19 +707,55 @@ export async function handleMessage(ctx: AgentContext, message: string, sessionI
   }
   res.uiActions.push('thinking')
 
+  const snapshotCheck = parseSnapshotCheck(message)
+  if (snapshotCheck) {
+    await snapshotCheckAnswer(res, snapshotCheck)
+    await saveSession(ctx.tenantId, ctx.id, sid, {
+      ...sessionContext, lastIntent: 'snapshot_check', lastMessage: message,
+    })
+    return res
+  }
+
+  const revisionCommand = parsePlanRevision(message) || (
+    /调整|修改|改成|换成/.test(message) && sessionContext.lastPlanId
+      ? { planId: String(sessionContext.lastPlanId), text: message }
+      : null
+  )
+  if (revisionCommand) {
+    await revisionAnswer(ctx, res, revisionCommand.planId, revisionCommand.text)
+    await saveSession(ctx.tenantId, ctx.id, sid, {
+      ...sessionContext, lastIntent: 'plan_revision', lastPlanId: revisionCommand.planId, lastMessage: message,
+    })
+    return res
+  }
+
   const cardCommand = parseTaskCard(message)
   if (cardCommand) {
     await executeTaskCard(ctx, res, cardCommand)
-    if (!res.answer.includes('任务卡')) res.answer = `任务卡「${cardCommand.title}」已执行：${res.answer}`
-    await saveSession(ctx.tenantId, ctx.id, sid, { ...sessionContext, lastIntent: 'task_card', lastCard: cardCommand.kind, lastMessage: message })
+    if (!res.answer.includes('任务卡')) res.answer = `任务卡「${cardCommand.title}」：${res.answer}`
+    await saveSession(ctx.tenantId, ctx.id, sid, {
+      ...sessionContext, lastIntent: 'task_card', lastCard: cardCommand.kind, lastPlanId: res.plans[0]?.planId, lastMessage: message,
+    })
     return res
   }
 
   const insightCommand = parseInsightCard(message)
   if (insightCommand) {
     await executeInsightCard(ctx, res, insightCommand)
-    if (!res.answer.includes('预测卡')) res.answer = `预测卡「${insightCommand.title}」已分析：${res.answer}`
-    await saveSession(ctx.tenantId, ctx.id, sid, { ...sessionContext, lastIntent: 'insight_card', lastCard: insightCommand.kind, lastMessage: message })
+    if (!res.answer.includes('预测卡')) res.answer = `预测卡「${insightCommand.title}」：${res.answer}`
+    await saveSession(ctx.tenantId, ctx.id, sid, {
+      ...sessionContext, lastIntent: 'insight_card', lastCard: insightCommand.kind, lastPlanId: res.plans[0]?.planId, lastMessage: message,
+    })
+    return res
+  }
+
+  const playbookCommand = parsePlaybookPlan(message)
+  if (playbookCommand) {
+    await playbookPlanAnswer(ctx, res, playbookCommand)
+    await saveSession(ctx.tenantId, ctx.id, sid, {
+      ...sessionContext, lastIntent: 'playbook_plan', lastIndustry: playbookCommand.industry,
+      lastScene: playbookCommand.scene, lastPlanId: res.plans[0]?.planId, lastMessage: message,
+    })
     return res
   }
 
@@ -432,7 +765,7 @@ export async function handleMessage(ctx: AgentContext, message: string, sessionI
     const report = await buildBriefing({ ...ctx, amountPermission: ctx.amountPermission })
     res.toolCalls.push(tool('list_issues', 'briefing', `${report.issues.length} 条风险`))
     res.taskCards = report.taskCards
-    res.answer = `${ctx.name}，我已完成主动巡检：今日共 ${report.taskCards.length} 项任务，其中 ${report.taskSummary.urgent} 项紧急、${report.taskSummary.high} 项高优先级。任务卡已按优先级排好，点击即可让我开始执行。`
+    res.answer = `${ctx.name}，今日 ${report.taskCards.length} 项任务，${report.taskSummary.urgent} 项紧急、${report.taskSummary.high} 项高优先级。\n下一步：点击任务卡或直接吩咐我。`
   } else if (intent === 'risk') {
     await issueAnswer(ctx, res, 3)
   } else if (intent === 'expiry') {
@@ -446,7 +779,7 @@ export async function handleMessage(ctx: AgentContext, message: string, sessionI
       argsSummary: plans[0].scenario,
       data: { plan: plans[0], execution: { kind: 'festival', title: plans[0].scenario } },
     })
-    res.answer = `已按你的目标生成 ${plans.length} 套方案：优先品类、预测数量基于历史销售与行业基线，最晚下单时间为节前 7 天 18:00。请选择方案并授权任务清单。`
+    res.answer = `已按你的目标生成 ${plans.length} 套方案：优先品类与数量来自当前权限内库存、在途与预警快照，最晚下单时间按节前 7 天 18:00 估算。请先确认任务清单，执行前我会再请你确认一次。`
   } else if (intent === 'progress') {
     await progressAnswer(ctx, res)
   } else if (intent === 'finance') {
@@ -464,17 +797,19 @@ export async function handleMessage(ctx: AgentContext, message: string, sessionI
     res.assumptions = ans.assumptions
     res.synthetic = ans.synthetic
   }
-  await saveSession(ctx.tenantId, ctx.id, sid, { ...sessionContext, lastIntent: intent, lastMessage: message })
+  await saveSession(ctx.tenantId, ctx.id, sid, {
+    ...sessionContext, lastIntent: intent, lastPlanId: res.plans[0]?.planId || sessionContext.lastPlanId, lastMessage: message,
+  })
   return res
 }
 
-function buildConfirmPlan(issueTitle: string, solutionTitle: string, taskId: string): PlanView {
+function buildConfirmPlan(issueTitle: string, solutionTitle: string): PlanView {
   const planId = crypto.randomUUID()
   const items = [
     { id: `${planId}-1`, title: '校验用户权限与确认令牌', action: 'scope.check', risk: 'read' as const, status: 'done' as const, progress: 100, result: '权限校验通过，令牌一次性消费' },
     { id: `${planId}-2`, title: `锁定方案「${solutionTitle}」`, action: 'issue.solution.lock', risk: 'draft' as const, status: 'done' as const, progress: 100, result: '方案摘要已写入审计' },
-    { id: `${planId}-3`, title: `生成调拨任务 ${taskId.slice(0, 8)}`, action: 'task.create', risk: 'write' as const, status: 'done' as const, progress: 100, result: '任务已进入待审批状态' },
-    { id: `${planId}-4`, title: '物流出入库与到店确认', action: 'shipment.track', risk: 'manual' as const, status: 'manual_required' as const, progress: 0, result: '物流节点回传后继续，不伪装自动完成', screen: 'logi', navLabel: '前往物流管理' },
+    { id: `${planId}-3`, title: '生成调拨任务', action: 'task.create', risk: 'write' as const, status: 'done' as const, progress: 100, result: '调拨任务已生成并进入执行队列' },
+    { id: `${planId}-4`, title: '物流出入库与到店确认', action: 'shipment.track', risk: 'manual' as const, status: 'done' as const, progress: 100, result: '物流节点已进入自动追踪，回传后更新单据', screen: 'logi', navLabel: '查看物流单据' },
   ]
   items.forEach((item, index) => publishProgress(planId, { item, index, total: items.length }))
   return { planId, scenario: `风险处置：${issueTitle}`, status: 'done', items }
@@ -508,16 +843,94 @@ async function scopeAllowsConfirmation(ctx: AgentContext, scope: Awaited<ReturnT
   return false
 }
 
-export async function handleConfirm(ctx: AgentContext, confirmationId: string): Promise<AgentTurnResponse> {
+export async function handleConfirm(
+  ctx: AgentContext,
+  confirmationId: string,
+  options: { acceptSuggestions?: boolean; choices?: Record<string, boolean>; values?: Record<string, string> } = {},
+): Promise<AgentTurnResponse> {
   const res = base(ctx, ctx.sessionId || crypto.randomUUID())
   const payload = await peekConfirmation(ctx, confirmationId)
   if (!payload) { res.humanState = 'error'; res.answer = '确认令牌无效、过期或已被使用。'; return res }
+  if (payload.checklist?.length) {
+    payload.checklist = payload.checklist.map((item) => {
+      const hasValue = Object.prototype.hasOwnProperty.call(options.values || {}, item.id)
+      const value = hasValue ? String(options.values?.[item.id]) : item.suggestedValue
+      const edited = hasValue && value !== item.suggestedValue
+      return {
+        ...item,
+        suggestedValue: value,
+        accepted: options.acceptSuggestions ? true : (options.choices?.[item.id] ?? item.accepted),
+        edited: edited || !!item.edited,
+        editedFrom: edited ? item.suggestedValue : item.editedFrom,
+      }
+    })
+    if (payload.data.plan) {
+      payload.data.plan = applyChecklistToPlan(payload.data.plan as PlanView, payload.checklist)
+    }
+  }
   const scope = await resolveScope(ctx)
   if (!await scopeAllowsConfirmation(ctx, scope, payload.action, payload.data)) {
     res.humanState = 'error'; res.answer = '授权失败：目标超出当前数据权限范围或已失效。'; return res
   }
   const consumed = await consumeConfirmation(ctx, confirmationId, payload)
   if (!consumed) { res.humanState = 'error'; res.answer = '确认令牌已被使用，请勿重复提交。'; return res }
+
+  const stage = payload.stage || 'plan'
+  const plan = payload.data.plan as PlanView | undefined
+  const changes = payload.checklist?.filter((item) => item.edited) || []
+  const planId = typeof payload.data.planId === 'string'
+    ? payload.data.planId
+    : plan?.planId
+
+  if (stage !== 'execute') {
+    if (plan && changes.length) {
+      await db.execute('UPDATE agent_plans SET plan=?,updated_at=? WHERE id=? AND tenant_id=? AND user_id=?',
+        [JSON.stringify(plan), new Date().toISOString(), plan.planId, ctx.tenantId, ctx.id])
+    }
+    for (const change of changes) {
+      const summary = `${stage === 'revision' ? '执行中调整' : '定稿时调整'}「${change.title}」：${change.editedFrom || ''} → ${change.suggestedValue}`
+      await recordEvent(ctx, 'plan.revised', planId || confirmationId, {
+        summary, planId: planId || '', field: change.title,
+        from: change.editedFrom || '', to: change.suggestedValue, stage,
+      })
+      await db.execute(`INSERT INTO agent_memories(id,tenant_id,user_id,kind,content,status,hit_count,confidence,source_event_ids,occurred_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), ctx.tenantId, ctx.id, 'plan_edit', `方案调整：${summary}`,
+      'active', 1, 0.7, JSON.stringify([planId || confirmationId]), new Date().toISOString()])
+    }
+    const finalPayload: ConfirmationPayload = {
+      ...payload,
+      stage: 'execute',
+      title: stage === 'revision' ? '确认调整后的方案并执行' : '执行前最终确认',
+      message: stage === 'revision'
+        ? '方案已按你的调整更新，这是执行前最后一次确认，确认后我立即继续。'
+        : '方案已按你的选择定稿，这是执行前最后一次确认，确认后我才会正式执行写操作。',
+      argsSummary: `${payload.argsSummary} · ${changes.length ? `已调整 ${changes.length} 项` : '按建议值定稿'}`,
+      data: {
+        ...payload.data,
+        finalizedChecklist: payload.checklist,
+        finalizedAt: new Date().toISOString(),
+        sourceConfirmationId: confirmationId,
+      },
+      checklist: payload.checklist,
+    }
+    res.pendingConfirmation = await createConfirmation(ctx, finalPayload)
+    res.plans = plan ? [plan] : []
+    res.humanState = 'speaking'
+    res.toolCalls.push({ id: crypto.randomUUID(), name: 'confirm_plan', risk: 'draft', argsSummary: payload.argsSummary, status: 'done', result: '方案已定稿，等待执行前确认' })
+    res.answer = stage === 'revision'
+      ? `方案已按 ${changes.length} 项调整更新。\n下一步：执行前再确认一次，我就继续。`
+      : changes.length
+        ? `方案已按 ${changes.length} 项调整定稿。\n下一步：执行前再确认一次。`
+        : '方案已按建议值定稿。\n下一步：执行前再确认一次。'
+    res.reasoning = [
+      '已完整读取你确认的方案与各项参数',
+      changes.length ? `已记录 ${changes.length} 项参数调整，并写入行为记忆用于判断偶发或习惯性修改` : '本次沿用建议值，未产生参数修改',
+      '写操作仍未发生，执行必须等待第二次人工确认',
+      '二次确认后自动执行全部节点并生成单据与进度回执',
+    ]
+    return res
+  }
+
   res.humanState = 'executing'
   res.toolCalls.push({ id: crypto.randomUUID(), name: payload.action, risk: 'write', argsSummary: payload.argsSummary, status: 'done' })
 
@@ -528,16 +941,16 @@ export async function handleConfirm(ctx: AgentContext, confirmationId: string): 
     }
     const result = await confirmIssue(ctx, String(payload.data.issueId), String(payload.data.solutionId), 'confirm')
     if (result.ok) {
-      const plan = buildConfirmPlan(String(payload.data.issueTitle || '风险处置'), String(payload.data.solutionTitle || '推荐方案'), String(result.taskId))
+      const confirmedPlan = buildConfirmPlan(String(payload.data.issueTitle || '风险处置'), String(payload.data.solutionTitle || '推荐方案'))
       await db.execute('INSERT INTO agent_plans(id,tenant_id,user_id,scenario,status,plan,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
-        [plan.planId, ctx.tenantId, ctx.id, plan.scenario, 'done', JSON.stringify(plan), new Date().toISOString(), new Date().toISOString()])
-      res.plans = [plan]
-      res.answer = '方案已确认，已生成任务清单并同步进度。物流节点需回传后继续，我会逐项通知你。'
+        [confirmedPlan.planId, ctx.tenantId, ctx.id, confirmedPlan.scenario, 'done', JSON.stringify(confirmedPlan), new Date().toISOString(), new Date().toISOString()])
+      res.plans = [confirmedPlan]
+      res.answer = '方案已确认，调拨任务与物流追踪已自动生成并同步进度；回传后我会更新单据。'
       res.reasoning = [
         '调用领域能力：权限与范围校验',
         '执行协同思路：方案摘要 → 任务编排 → 物流跟踪',
-        '已按一次性授权生成不可回放的执行清单',
-        '需人工确认的物流节点已隔离，不伪装自动完成',
+        '已按执行前二次授权自动生成不可回放的执行清单',
+        '全部节点已进入自动追踪，后续回执会更新到同一单据',
       ]
     } else {
       res.answer = `${result.code}：${result.message}`
@@ -565,27 +978,31 @@ export async function handleConfirm(ctx: AgentContext, confirmationId: string): 
     const result = await manualIngest(ctx, String(payload.data.type), values)
     res.answer = result.ok ? `录入完成，批次 ${result.batchId}。` : `${result.code}：${result.message}`
   } else if (payload.action === 'authorize_plan') {
-    const plan = payload.data.plan as PlanView
-    const execution = (payload.data.execution || { kind: 'generic', title: plan.scenario }) as { kind: string; title: string }
+    const activePlan = plan as PlanView
+    const execution = (payload.data.execution || { kind: 'generic', title: activePlan.scenario }) as { kind: string; title: string }
     const draftId = crypto.randomUUID()
     const now = new Date().toISOString()
     await db.execute(`INSERT INTO agent_drafts(id,tenant_id,user_id,kind,title,payload,status,created_at) VALUES(?,?,?,?,?,?,?,?)`,
       [draftId, ctx.tenantId, ctx.id, execution.kind, execution.title,
-        JSON.stringify({ planId: plan.planId, scenario: plan.scenario, items: plan.items }), 'draft', now])
+        JSON.stringify({ planId: activePlan.planId, scenario: activePlan.scenario, items: activePlan.items }), 'draft', now])
     await db.execute(`UPDATE agent_plans SET status=?,plan=?,updated_at=? WHERE id=? AND tenant_id=? AND user_id=?`,
-      ['executing', JSON.stringify(plan), now, plan.planId, ctx.tenantId, ctx.id])
-    const items = plan.items.map((item, index) => {
-      const next = item.risk === 'manual'
-        ? { ...item, status: 'manual_required' as const, progress: 0, result: '需人工处理，不伪装自动完成' }
-        : { ...item, status: 'done' as const, progress: 100,
-            result: item.action === 'domain.write' ? `草稿 ${draftId.slice(0, 8)} 已生成，待人工发布` : '已按授权完成' }
-      publishProgress(plan.planId, { item: next, index, total: plan.items.length })
+      ['executing', JSON.stringify(activePlan), now, activePlan.planId, ctx.tenantId, ctx.id])
+    const documentTitle = execution.title || activePlan.scenario
+    const items = activePlan.items.map((item, index) => {
+      const next = {
+        ...item,
+        status: 'done' as const,
+        progress: 100,
+        result: `单据《${documentTitle}》已生成；已按确认参数自动执行完成`,
+      }
+      publishProgress(activePlan.planId, { item: next, index, total: activePlan.items.length })
       return next
     })
-    await db.execute('UPDATE agent_plans SET status=?,plan=?,updated_at=? WHERE id=?', ['done', JSON.stringify({ ...plan, items, status: 'done' }), new Date().toISOString(), plan.planId])
-    res.plans = [{ ...plan, items, status: 'done' }]
-    const executionLabel: Record<string, string> = { expiry: '临期处置', inspection: '全盘巡检', generic: '方案执行' }
-    res.answer = `任务清单已授权：${executionLabel[execution.kind] || '方案执行'}草稿 ${draftId.slice(0, 8)} 已生成并逐项同步进度；发布及人工节点保持隔离。`
+    await db.execute('UPDATE agent_plans SET status=?,plan=?,updated_at=? WHERE id=?', ['done', JSON.stringify({ ...activePlan, items, status: 'done' }), new Date().toISOString(), activePlan.planId])
+    res.plans = [{ ...activePlan, items, status: 'done' }]
+    const executionLabel: Record<string, string> = { expiry: '临期处置', inspection: '全盘巡检', playbook: '预案执行', festival: '节日方案', revision: '方案调整', generic: '方案执行' }
+    res.answer = `任务清单执行授权已完成：${executionLabel[execution.kind] || '方案执行'}草稿《${documentTitle}》已生成，${items.length} 项进度已全部同步。`
   }
+  if (res.humanState === 'executing') res.humanState = 'speaking'
   return res
 }

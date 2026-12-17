@@ -3,14 +3,27 @@ import type { AuthUser } from '../../middleware/auth'
 
 const SENSITIVE = /token|password|phone|idcard|地址|手机号/i
 
+function sanitizeValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sanitizeValue)
+  if (value && typeof value === 'object') return sanitize(value as Record<string, unknown>)
+  return value
+}
+
 function sanitize(payload: Record<string, unknown>) {
-  return Object.fromEntries(Object.entries(payload).filter(([key]) => !SENSITIVE.test(key)))
+  return Object.fromEntries(
+    Object.entries(payload)
+      .filter(([key]) => !SENSITIVE.test(key))
+      .map(([key, value]) => [key, sanitizeValue(value)]),
+  )
 }
 
 export async function recordEvent(user: AuthUser, eventType: string, targetId?: string, payload: Record<string, unknown> = {}) {
+  const summary = typeof payload.summary === 'string' && payload.summary.trim()
+    ? payload.summary.slice(0, 200)
+    : eventType
   await db.execute(`INSERT INTO agent_events(id,tenant_id,user_id,event_type,target_id,summary,payload,occurred_at)
     VALUES(?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), user.tenantId, user.id, eventType, targetId || null,
-    eventType, JSON.stringify(sanitize(payload)), new Date().toISOString()])
+    summary, JSON.stringify(sanitize(payload)), new Date().toISOString()])
 }
 
 export async function listEvents(user: AuthUser, limit = 20) {

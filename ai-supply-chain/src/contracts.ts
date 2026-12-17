@@ -4,7 +4,7 @@
  * 后续阶段的 API 将按此契约实现，第一批数据源为表单/Excel 导入。
  */
 
-import type { AgentTaskCard } from './types'
+import type { AgentTaskCard, PlanView } from './types'
 
 export interface ApiEnvelope<T> {
   code: number
@@ -105,15 +105,26 @@ export interface AuditRecord {
   tenantId: string
 }
 
+export interface ConfirmationChecklistItem {
+  id: string
+  title: string
+  currentValue: string
+  suggestedValue: string
+  accepted: boolean
+  edited?: boolean
+  editedFrom?: string
+  fieldType?: 'fixed' | 'select' | 'number' | 'text'
+  options?: string[]
+  unit?: string
+  planItemId?: string
+}
+
 export interface AgentTurnResponse {
   sessionId: string
   answer: string
   toolCalls: { id: string; name: string; risk: string; argsSummary: string; status: string; result?: string }[]
-  plans: {
-    planId: string; scenario: string; status: string
-    items: { id: string; title: string; action: string; risk: string; status: string; progress: number; result?: string }[]
-  }[]
-  pendingConfirmation?: { id: string; title: string; message: string; argsSummary: string }
+  plans: PlanView[]
+  pendingConfirmation?: { id: string; title: string; message: string; argsSummary: string; planId?: string; stage?: 'plan' | 'execute' | 'revision'; checklist?: ConfirmationChecklistItem[] }
   uiActions: string[]
   humanState: 'idle' | 'listening' | 'thinking' | 'speaking' | 'executing' | 'error'
   source: string
