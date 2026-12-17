@@ -11,6 +11,7 @@ export interface Issue {
   meta: string
   time: string
   diag: string
+  confidence?: number
   metrics: Metric[]
   cause: string
   sols: Solution[]

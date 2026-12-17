@@ -14,7 +14,10 @@ const presets = [
 const colors = ['#6A5BD8', '#16A34A', '#F59E0B', '#2563EB', '#8A7BFF', '#DC2626']
 
 export default function AvatarConfigPanel() {
-  const { config, setConfig, save, generate } = useAvatarStore()
+  const config = useAvatarStore((s) => s.config)
+  const setConfig = useAvatarStore((s) => s.setConfig)
+  const save = useAvatarStore((s) => s.save)
+  const generate = useAvatarStore((s) => s.generate)
   const configOpen = useAgentStore((s) => s.configOpen)
   const setConfigOpen = useAgentStore((s) => s.setConfigOpen)
   const refreshGreeting = useAgentStore((s) => s.refreshGreeting)

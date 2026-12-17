@@ -21,7 +21,10 @@ export default function VoiceController({ onTranscript, speakText }: VoiceContro
   const [listening, setListening] = useState(false)
   const [error, setError] = useState('')
   const recognitionRef = useRef<RecognitionLike | null>(null)
+  const onTranscriptRef = useRef(onTranscript)
+  onTranscriptRef.current = onTranscript
 
+  // 识别实例只创建一次；回调通过 ref 取最新值，避免父组件渲染导致 stop 后不重新 start。
   useEffect(() => {
     const w = window as unknown as { SpeechRecognition?: new () => RecognitionLike; webkitSpeechRecognition?: new () => never }
     const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition
@@ -32,7 +35,7 @@ export default function VoiceController({ onTranscript, speakText }: VoiceContro
       recognition.interimResults = false
       recognition.onresult = (event: unknown) => {
         const e = event as { results: { 0: { 0: { transcript: string } } } }
-        onTranscript(e.results[0][0].transcript)
+        onTranscriptRef.current(e.results[0][0].transcript)
       }
       recognition.onerror = () => {
         setListening(false)
@@ -41,8 +44,12 @@ export default function VoiceController({ onTranscript, speakText }: VoiceContro
       recognition.onend = () => setListening(false)
       recognitionRef.current = recognition
     }
-    return () => recognitionRef.current?.stop()
-  }, [onTranscript])
+    return () => {
+      const recognition = recognitionRef.current
+      recognitionRef.current = null
+      try { recognition?.stop() } catch { /* 已停止 */ }
+    }
+  }, [])
 
   useEffect(() => {
     if (!speakText || !('speechSynthesis' in window)) return
@@ -50,7 +57,10 @@ export default function VoiceController({ onTranscript, speakText }: VoiceContro
     utterance.lang = 'zh-CN'
     utterance.rate = 1
     window.speechSynthesis.speak(utterance)
-    return () => window.speechSynthesis.cancel()
+    return () => {
+      // 仅取消本次 utterance，避免影响页面其他朗读；浏览器未提供可靠队列查询时以队列非空为准。
+      if (window.speechSynthesis.speaking) window.speechSynthesis.cancel()
+    }
   }, [speakText])
 
   if (!supported) {
@@ -63,21 +73,30 @@ export default function VoiceController({ onTranscript, speakText }: VoiceContro
   }
 
   return (
-    <button
-      className={`voice-btn ${listening ? 'listening' : ''}`}
-      aria-pressed={listening}
-      title={error || (listening ? '点击停止语音识别' : '点击开始语音识别')}
-      onClick={() => {
-        setError('')
-        if (listening) recognitionRef.current?.stop()
-        else {
-          recognitionRef.current?.start()
-          setListening(true)
-        }
-      }}
-    >
-      {listening ? <MicOff size={14} /> : <Mic size={14} />}
-      <span>{listening ? '停止识别' : '语音输入'}</span>
-    </button>
+    <>
+      <button
+        className={`voice-btn ${listening ? 'listening' : ''}`}
+        aria-pressed={listening}
+        title={error || (listening ? '点击停止语音识别' : '点击开始语音识别')}
+        onClick={() => {
+          setError('')
+          if (listening) {
+            try { recognitionRef.current?.stop() } catch { /* 已停止 */ }
+            setListening(false)
+          } else {
+            try {
+              recognitionRef.current?.start()
+              setListening(true)
+            } catch {
+              setError('无法开始语音识别，请改用文字输入')
+            }
+          }
+        }}
+      >
+        {listening ? <MicOff size={14} /> : <Mic size={14} />}
+        <span>{listening ? '停止识别' : '语音输入'}</span>
+      </button>
+      {error && <span role="status" className="voice-error">{error}</span>}
+    </>
   )
 }

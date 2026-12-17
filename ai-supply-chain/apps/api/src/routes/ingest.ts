@@ -6,15 +6,28 @@ import { ok, fail } from '../http'
 import { authMiddleware, type AuthUser } from '../middleware/auth'
 import { resolveScope, withinScope } from '../modules/auth/scopeService'
 
-async function resolveTarget(user: AuthUser, location: unknown, sku: unknown) {
-  const scope = await resolveScope(user)
-  const locations = await db.query('SELECT id,name FROM locations WHERE tenant_id=?', [user.tenantId])
-  const loc = locations.find((l) => l.id === location || l.name === location)
-  if (!loc || !withinScope(scope, String(loc.id))) return { error: '录入地点不存在或超出数据权限范围' }
-  const skus = await db.query('SELECT id FROM skus WHERE tenant_id=? AND (id=? OR code=?)',
-    [user.tenantId, String(sku), String(sku)])
-  if (!skus.length) return { error: 'SKU 不存在或不属于当前租户' }
-  return { locationId: String(loc.id), skuId: String(skus[0].id) }
+interface TargetResolver {
+  (location: unknown, sku: unknown): { error?: string; locationId?: string; skuId?: string }
+}
+
+/** 一次性预加载场地/SKU/数据边界，避免逐行查库造成 N+1 与事件循环阻塞。 */
+async function createTargetResolver(user: AuthUser): Promise<TargetResolver> {
+  const [scope, locations, skus] = await Promise.all([
+    resolveScope(user),
+    db.query<{ id: string; name: string }>('SELECT id,name FROM locations WHERE tenant_id=?', [user.tenantId]),
+    db.query<{ id: string; code: string }>('SELECT id,code FROM skus WHERE tenant_id=?', [user.tenantId]),
+  ])
+  const locMap = new Map<string, string>()
+  locations.forEach((l) => { locMap.set(l.id, l.id); locMap.set(l.name, l.id) })
+  const skuMap = new Map<string, string>()
+  skus.forEach((s) => { skuMap.set(s.id, s.id); skuMap.set(s.code, s.id) })
+  return (location: unknown, sku: unknown) => {
+    const locId = locMap.get(String(location))
+    if (!locId || !withinScope(scope, locId)) return { error: '录入地点不存在或超出数据权限范围' }
+    const skuId = skuMap.get(String(sku))
+    if (!skuId) return { error: 'SKU 不存在或不属于当前租户' }
+    return { locationId: locId, skuId }
+  }
 }
 
 function validQty(value: unknown) {
@@ -50,8 +63,13 @@ function validateRow(type: string, row: Record<string, unknown>): string[] {
   return errors
 }
 
-async function saveBatch(tenantId: string, batch: ImportBatch) {
-  await db.execute(`INSERT INTO import_batches(id,tenant_id,batch_no,source_type,row_count,accepted,rejected,mapping_version,errors,imported_at)
+async function resolveTarget(user: AuthUser, location: unknown, sku: unknown) {
+  const resolver = await createTargetResolver(user)
+  return resolver(location, sku)
+}
+
+async function saveBatch(tenantId: string, batch: ImportBatch, tx: Pick<typeof db, 'execute'> = db) {
+  await tx.execute(`INSERT INTO import_batches(id,tenant_id,batch_no,source_type,row_count,accepted,rejected,mapping_version,errors,imported_at)
     VALUES(?,?,?,?,?,?,?,?,?,?)`, [batch.batchId, tenantId, batch.batchNo || batch.batchId, batch.sourceType, batch.rowCount,
     batch.accepted, batch.rejected, batch.mappingVersion, JSON.stringify(batch.errors), batch.importedAt])
 }
@@ -93,6 +111,7 @@ ingestRouter.post('/excel', upload.single('file'), async (req, res) => {
   const raw = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' })
   if (raw.length < 2) { fail(res, 400, '文件无数据行'); return }
 
+  if (raw.length - 1 > 5000) { fail(res, 400, '单次导入不得超过 5000 行'); return }
   const headers = (raw[0] as unknown[]).map(String)
   const alias: Record<string, Record<string, string>> = {
     inventory_snapshot: { '门店': 'location', '位置': 'location', 'SKU编码': 'sku', 'sku': 'sku', '数量': 'qty', '在库数量': 'qty', '效期': 'expiry' },
@@ -105,6 +124,7 @@ ingestRouter.post('/excel', upload.single('file'), async (req, res) => {
     if (k) headerMap[i] = k
   })
 
+  const resolveTarget = type === 'inventory_snapshot' ? await createTargetResolver(req.user!) : null
   const accepted: Record<string, unknown>[] = []
   const errors: { row: number; field: string; reason: string }[] = []
   for (const [idx, cells] of (raw.slice(1) as unknown[][]).entries()) {
@@ -112,8 +132,8 @@ ingestRouter.post('/excel', upload.single('file'), async (req, res) => {
     cells.forEach((c, i) => { if (headerMap[i]) row[headerMap[i]] = c })
     const errs = validateRow(type, row)
     if (type === 'inventory_snapshot' && !validQty(row.qty)) errs.push('qty 必须为正数且不超过 1000000')
-    if (errs.length === 0 && type === 'inventory_snapshot') {
-      const target = await resolveTarget(req.user!, row.location, row.sku)
+    if (errs.length === 0 && resolveTarget) {
+      const target = resolveTarget(row.location, row.sku)
       if (target.error) errs.push(target.error)
       else Object.assign(row, { locationId: target.locationId, skuId: target.skuId })
     }
@@ -127,15 +147,16 @@ ingestRouter.post('/excel', upload.single('file'), async (req, res) => {
     rowCount: raw.length - 1, accepted: accepted.length, rejected: errors.length,
     mappingVersion: 'v2.3', errors,
   }
-  await saveBatch(req.user!.tenantId, batch)
-
-  if (type === 'inventory_snapshot') {
-    for (const row of accepted) {
-      await db.execute(`INSERT INTO snapshots(id,sku_id,location_id,quantity,available,locked,in_transit,source,captured_at,synthetic)
-        VALUES(?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), String(row.skuId), String(row.locationId), Number(row.qty),
-        Number(row.qty), 0, 0, 'excel', new Date().toISOString(), 0])
+  await db.transaction(async (tx) => {
+    await saveBatch(req.user!.tenantId, batch, tx)
+    if (type === 'inventory_snapshot') {
+      for (const row of accepted) {
+        await tx.execute(`INSERT INTO snapshots(id,sku_id,location_id,quantity,available,locked,in_transit,source,captured_at,synthetic)
+          VALUES(?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), String(row.skuId), String(row.locationId), Number(row.qty),
+          Number(row.qty), 0, 0, 'excel', new Date().toISOString(), 0])
+      }
     }
-  }
+  })
   await audit(req.user!, 'ingest.excel', `${type}/${batchId}`)
   ok(res, { batch, accepted: accepted.length })
 })

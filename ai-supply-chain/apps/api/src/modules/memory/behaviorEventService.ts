@@ -21,9 +21,14 @@ export async function recordEvent(user: AuthUser, eventType: string, targetId?: 
   const summary = typeof payload.summary === 'string' && payload.summary.trim()
     ? payload.summary.slice(0, 200)
     : eventType
-  await db.execute(`INSERT INTO agent_events(id,tenant_id,user_id,event_type,target_id,summary,payload,occurred_at)
-    VALUES(?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), user.tenantId, user.id, eventType, targetId || null,
-    summary, JSON.stringify(sanitize(payload)), new Date().toISOString()])
+  // 行为事件为fire-and-forget遥测：写失败不得成为未处理拒绝而终止进程，也不得阻断业务。
+  try {
+    await db.execute(`INSERT INTO agent_events(id,tenant_id,user_id,event_type,target_id,summary,payload,occurred_at)
+      VALUES(?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), user.tenantId, user.id, eventType, targetId || null,
+      summary, JSON.stringify(sanitize(payload)), new Date().toISOString()])
+  } catch (error) {
+    console.error('记录行为事件失败：', error instanceof Error ? error.message : error)
+  }
 }
 
 export async function listEvents(user: AuthUser, limit = 20) {

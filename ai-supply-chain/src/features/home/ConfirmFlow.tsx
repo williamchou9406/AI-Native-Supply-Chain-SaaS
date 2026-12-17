@@ -21,7 +21,7 @@ export default function ConfirmFlow({ issue, confirmed, onConfirm, onReject }: P
           <div className="bubble" style={{ maxWidth: '100%' }}>
             <b>🔊 AI 主动发现并播报</b> · {issue.time}<br />
             {issue.diag}
-            <span className="src">自动巡检发现 · 场景双十一 L4 · <b>置信度 94%</b></span>
+            <span className="src">自动巡检发现 · 场景双十一 L4 · <b>置信度 {Math.round((issue.confidence || 0) <= 1 ? (issue.confidence || 0) * 100 : (issue.confidence || 0))}%</b></span>
           </div>
 
           <div className="diag-card">

@@ -24,9 +24,16 @@ function all(rows: LocationRow[]): ScopeInfo {
 /** 将自由文本 scope 解析为可机读的数据边界；所有业务展示与执行都必须经此收口。 */
 export async function resolveScope(user: AuthUser): Promise<ScopeInfo> {
   const rows = await db.query<LocationRow>('SELECT id,name,type FROM locations WHERE tenant_id=?', [user.tenantId])
-  const scope = user.scope || ''
+  // 外部 OA 组织映射补充的数据范围并入文本 scope（映射规则由管理员配置）。
+  const mapped = await db.query<{ scope: string }>(
+    "SELECT scope FROM org_mappings WHERE tenant_id=? AND internal_role=? AND scope<>''",
+    [user.tenantId, user.role],
+  )
+  const scope = [user.scope || '', ...mapped.map((m) => m.scope)].join(' · ')
 
-  if (user.role === '系统管理员' || user.role === '供应链计划' || /全租户|全市/.test(scope)) return all(rows)
+  // 只有特权角色允许「全租户/全市」关键词，避免店长/仓库主管在自由文本中夹带获得全局范围。
+  const privileged = user.role === '系统管理员' || user.role === '供应链计划'
+  if (privileged && /全租户|全市/.test(scope)) return all(rows)
 
   if (user.role === '城市经理') {
     const cities = [...scope.matchAll(/([\u4e00-\u9fa5]{2,4})市/g)].map((m) => m[1])

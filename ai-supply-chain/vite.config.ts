@@ -7,8 +7,8 @@ export default defineConfig({
     dedupe: ['three'],
   },
   server: {
-    host: '0.0.0.0',
-    allowedHosts: true,
+    host: '127.0.0.1',
+    allowedHosts: ['localhost', '127.0.0.1'],
   },
   build: {
     chunkSizeWarningLimit: 850,

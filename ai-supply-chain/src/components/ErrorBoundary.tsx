@@ -21,9 +21,11 @@ export default class ErrorBoundary extends Component<Props, State> {
           <div className="h1" style={{ marginBottom: 12 }}>页面暂时无法显示</div>
           <p className="muted" style={{ marginBottom: 24 }}>我们已记录该问题。你可以返回首页或刷新页面重试。</p>
           <button className="btn" style={{ width: 'auto', padding: '0 28px' }} onClick={() => window.location.reload()}>刷新页面</button>
-          <p style={{ marginTop: 24, fontSize: 11, color: 'var(--text3)', fontFamily: 'monospace' }}>
-            {this.state.error.message}
-          </p>
+          {import.meta.env.DEV && (
+            <p style={{ marginTop: 24, fontSize: 11, color: 'var(--text3)', fontFamily: 'monospace' }}>
+              {this.state.error.message}
+            </p>
+          )}
         </div>
       )
     }

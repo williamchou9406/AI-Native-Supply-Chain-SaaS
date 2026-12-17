@@ -131,4 +131,90 @@ export const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_memories_tenant_user ON agent_memories(tenant_id, user_id, status)`,
   `CREATE INDEX IF NOT EXISTS idx_sales_tenant_time ON sales_facts(tenant_id, occurred_at)`,
   `CREATE INDEX IF NOT EXISTS idx_reports_tenant_user ON agent_reports(tenant_id, user_id, created_at)`,
+
+  // ---- 细粒度权限与组织架构 ----
+  `CREATE TABLE IF NOT EXISTS permission_points (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, code TEXT NOT NULL, module TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL, data_scope TEXT NOT NULL DEFAULT 'own', sensitive INTEGER NOT NULL DEFAULT 0,
+    scope_dimensions TEXT NOT NULL DEFAULT '[]', field_scope TEXT NOT NULL DEFAULT '[]',
+    description TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+    UNIQUE (tenant_id, code)
+  )`,
+  `CREATE TABLE IF NOT EXISTS role_permissions (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, role TEXT NOT NULL, permission_code TEXT NOT NULL,
+    data_scope TEXT NOT NULL DEFAULT 'own', scope_names TEXT NOT NULL DEFAULT '[]',
+    scope_dimensions TEXT NOT NULL DEFAULT '[]', field_scope TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL,
+    UNIQUE (tenant_id, role, permission_code)
+  )`,
+  `CREATE TABLE IF NOT EXISTS scenario_grants (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, scene TEXT NOT NULL,
+    industry TEXT NOT NULL, permission_codes TEXT NOT NULL DEFAULT '[]', role TEXT NOT NULL DEFAULT '',
+    effective_from TEXT NOT NULL, effective_to TEXT NOT NULL, auto_revoke INTEGER NOT NULL DEFAULT 1,
+    enabled INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL, created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS oa_connectors (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, provider TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'disconnected', credentials_ref TEXT NOT NULL DEFAULT '',
+    callback_path TEXT NOT NULL DEFAULT '', last_sync_at TEXT, error TEXT, updated_at TEXT NOT NULL,
+    UNIQUE (tenant_id, provider)
+  )`,
+  `CREATE TABLE IF NOT EXISTS org_snapshots (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, provider TEXT NOT NULL, kind TEXT NOT NULL,
+    external_id TEXT NOT NULL, external_name TEXT NOT NULL, parent_external_id TEXT,
+    synced_at TEXT NOT NULL, raw TEXT NOT NULL DEFAULT '{}',
+    UNIQUE (tenant_id, provider, external_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS org_mappings (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, provider TEXT NOT NULL,
+    external_role TEXT NOT NULL, internal_role TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    UNIQUE (tenant_id, provider, external_role)
+  )`,
+
+  // ---- 分层组织权限体系 ----
+  `CREATE TABLE IF NOT EXISTS org_nodes (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
+    parent_id TEXT, kind TEXT NOT NULL, name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'standard', external_id TEXT NOT NULL DEFAULT '',
+    location_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS node_assignees (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, node_id TEXT NOT NULL, user_id TEXT NOT NULL,
+    is_primary INTEGER NOT NULL DEFAULT 0, role TEXT NOT NULL,
+    data_scope TEXT NOT NULL DEFAULT 'own', scope_names TEXT NOT NULL DEFAULT '[]',
+    scope_dimensions TEXT NOT NULL DEFAULT '[]', field_scope TEXT NOT NULL DEFAULT '[]',
+    permission_codes TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE (tenant_id, node_id, user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS region_groups (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '', sort_order INTEGER NOT NULL DEFAULT 0,
+    hidden INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE (tenant_id, name)
+  )`,
+  `CREATE TABLE IF NOT EXISTS region_members (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, group_id TEXT NOT NULL,
+    city_name TEXT NOT NULL, created_at TEXT NOT NULL,
+    UNIQUE (tenant_id, group_id, city_name)
+  )`,
+  `CREATE TABLE IF NOT EXISTS org_role_configs (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, role TEXT NOT NULL,
+    is_preset INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0,
+    hidden INTEGER NOT NULL DEFAULT 0, description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE (tenant_id, role)
+  )`,
+  `CREATE TABLE IF NOT EXISTS org_seed_state (
+    tenant_id TEXT NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL,
+    PRIMARY KEY (tenant_id, kind)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_role_perms_tenant_role ON role_permissions(tenant_id, role)`,
+  `CREATE INDEX IF NOT EXISTS idx_scenario_grants_tenant ON scenario_grants(tenant_id, enabled)`,
+  `CREATE INDEX IF NOT EXISTS idx_org_snapshots_tenant_provider ON org_snapshots(tenant_id, provider)`,
+  `CREATE INDEX IF NOT EXISTS idx_org_nodes_tenant_parent ON org_nodes(tenant_id, parent_id, sort_order)`,
+  `CREATE INDEX IF NOT EXISTS idx_assignees_tenant_node ON node_assignees(tenant_id, node_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_assignees_tenant_user ON node_assignees(tenant_id, user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_region_members_tenant_group ON region_members(tenant_id, group_id)`,
 ]

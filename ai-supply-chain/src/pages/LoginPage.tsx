@@ -8,10 +8,11 @@ interface LoginResponse { token: string; user: {
 } }
 type Tab = 'login' | 'register'
 
-const demoAccounts = [
+// 生产环境不内置演示口令；仅开发环境展示可一键填充的演示账号。
+const demoAccounts = import.meta.env.DEV ? [
   { label: '系统管理员', username: 'admin', password: 'Admin@123456', desc: '全租户 · 连接器 / 权限 / 审计' },
   { label: '普通用户', username: 'user', password: 'User@123456', desc: '本店数据范围 · 只读分析 + 调货申请' },
-]
+] : []
 
 const oaProviders = [
   { key: 'feishu', label: '飞书', mark: '飞' },

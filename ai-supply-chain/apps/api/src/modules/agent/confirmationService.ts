@@ -25,7 +25,7 @@ export interface ConfirmationPayload {
   title: string
   message: string
   argsSummary: string
-  action: 'confirm_issue' | 'advance_task' | 'authorize_plan' | 'manual_ingest'
+  action: 'confirm_issue' | 'advance_task' | 'authorize_plan' | 'manual_ingest' | 'hierarchy_equal_confirm'
   stage?: ConfirmationStage
   data: Record<string, unknown>
   checklist?: ConfirmationChecklistItem[]
@@ -92,10 +92,18 @@ export async function peekConfirmation(user: ConfirmationUser, id: string): Prom
   return payload
 }
 
-/** 条件更新保证同一令牌只能被成功消费一次。 */
+/** 条件更新保证同一令牌只能被成功消费一次；消费路径同样校验过期，防止 peek 后跨过 TTL。 */
 export async function consumeConfirmation(user: ConfirmationUser, id: string, payload: ConfirmationPayload): Promise<ConfirmationPayload | null> {
+  const now = new Date().toISOString()
   const updated = await db.query(`UPDATE agent_confirmations SET status='consumed'
-    WHERE id=? AND tenant_id=? AND user_id=? AND status=? RETURNING id`,
-  [id, user.tenantId, user.id, 'pending'])
+    WHERE id=? AND tenant_id=? AND user_id=? AND status=? AND expires_at>? RETURNING id`,
+  [id, user.tenantId, user.id, 'pending', now])
   return updated.length ? payload : null
+}
+
+/** 执行写操作失败后回滚令牌为待确认，避免用户必须重走完整对话。 */
+export async function releaseConfirmation(user: ConfirmationUser, id: string): Promise<void> {
+  await db.execute(`UPDATE agent_confirmations SET status='pending'
+    WHERE id=? AND tenant_id=? AND user_id=? AND status='consumed'`,
+  [id, user.tenantId, user.id])
 }

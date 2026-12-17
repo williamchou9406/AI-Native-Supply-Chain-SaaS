@@ -19,6 +19,7 @@ export interface DbAdapter {
 class SqliteAdapter implements DbAdapter {
   readonly driver = 'sqlite' as const
   private db: InstanceType<typeof DatabaseSync>
+  private txQueue: Promise<unknown> = Promise.resolve()
 
   constructor(file: string) {
     const realPath = file.replace(/^file:/, '')
@@ -39,15 +40,19 @@ class SqliteAdapter implements DbAdapter {
   }
 
   async transaction<T>(fn: (tx: DbAdapter) => Promise<T>): Promise<T> {
-    this.db.exec('BEGIN')
-    try {
-      const result = await fn(this)
-      this.db.exec('COMMIT')
-      return result
-    } catch (e) {
-      this.db.exec('ROLLBACK')
-      throw e
-    }
+    const run = this.txQueue.then(async () => {
+      this.db.exec('BEGIN IMMEDIATE')
+      try {
+        const result = await fn(this)
+        this.db.exec('COMMIT')
+        return result
+      } catch (e) {
+        this.db.exec('ROLLBACK')
+        throw e
+      }
+    })
+    this.txQueue = run.catch(() => undefined)
+    return run
   }
 }
 

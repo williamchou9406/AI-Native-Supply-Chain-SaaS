@@ -8,7 +8,14 @@ import VoiceController from './VoiceController'
 const quickQuestions = ['今日晨报', '分析当前风险', '临期批次有哪些', '元旦备战方案', '查看任务进度']
 
 export default function AgentChatPanel({ compact = false }: { compact?: boolean }) {
-  const { messages, thinking, drawerOpen, send, confirm, revisePlan, prefill, setPrefill } = useAgentStore()
+  const messages = useAgentStore((s) => s.messages)
+  const thinking = useAgentStore((s) => s.thinking)
+  const drawerOpen = useAgentStore((s) => s.drawerOpen)
+  const send = useAgentStore((s) => s.send)
+  const confirm = useAgentStore((s) => s.confirm)
+  const revisePlan = useAgentStore((s) => s.revisePlan)
+  const prefill = useAgentStore((s) => s.prefill)
+  const setPrefill = useAgentStore((s) => s.setPrefill)
   const [input, setInput] = useState('')
   const messagesRef = useRef<HTMLDivElement>(null)
 

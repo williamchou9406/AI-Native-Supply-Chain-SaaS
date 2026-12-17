@@ -32,6 +32,7 @@ let lastInteractionSource: 'home' | 'digital_human' = 'home'
 
 interface PendingConfirmation {
   id: string
+  userId?: string
   title: string
   createdAt: number
   reminders: number
@@ -57,11 +58,13 @@ export interface AgentAuthority {
 
 type AgentSource = 'home' | 'digital_human'
 
-function loadPending(): PendingConfirmation | null {
+function loadPending(userId?: string): PendingConfirmation | null {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PENDING_KEY) : null
     if (!raw) return null
     const parsed = JSON.parse(raw) as PendingConfirmation
+    // 换账号后不得继承上一账号的待确认事项。
+    if (userId && parsed.userId && parsed.userId !== userId) return null
     return parsed.id && parsed.createdAt ? parsed : null
   } catch { return null }
 }
@@ -69,8 +72,10 @@ function loadPending(): PendingConfirmation | null {
 function savePending(pending: PendingConfirmation | null | undefined) {
   try {
     if (typeof localStorage === 'undefined') return
-    if (pending) localStorage.setItem(PENDING_KEY, JSON.stringify(pending))
-    else localStorage.removeItem(PENDING_KEY)
+    if (pending) {
+      const withUser = { ...pending, userId: pending.userId || useUIStore.getState().currentUser?.id }
+      localStorage.setItem(PENDING_KEY, JSON.stringify(withUser))
+    } else localStorage.removeItem(PENDING_KEY)
   } catch { /* 隐私模式忽略 */ }
 }
 
@@ -100,10 +105,18 @@ function loadChat(userId: string): AgentMessage[] {
   } catch { return [] }
 }
 
+const MAX_STORED_MESSAGES = 200
 function saveChat(userId: string, messages: AgentMessage[]) {
   try {
     if (typeof localStorage === 'undefined' || !userId) return
-    localStorage.setItem(CHAT_KEY, JSON.stringify({ userId, date: today(), messages } satisfies StoredChat))
+    const bounded = messages.slice(-MAX_STORED_MESSAGES)
+    // 超过 ~1MB 时逐步丢弃最早消息，避免 localStorage 配额耗尽后静默停止保存。
+    while (bounded.length > 10) {
+      const serialized = JSON.stringify({ userId, date: today(), messages: bounded } satisfies StoredChat)
+      if (serialized.length <= 1_000_000) { localStorage.setItem(CHAT_KEY, serialized); return }
+      bounded.shift()
+    }
+    localStorage.setItem(CHAT_KEY, JSON.stringify({ userId, date: today(), messages: bounded } satisfies StoredChat))
   } catch { /* 隐私模式忽略 */ }
 }
 
@@ -446,9 +459,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       drawerOpen: proactive ? true : state.drawerOpen,
       activeTask: proactive ? { label: label || '正在处理任务', startedAt: Date.now(), status: 'running' } : state.activeTask,
     }))
+    const generation = bootstrapGeneration
+    const stale = () => generation !== bootstrapGeneration
     sendAgentMessage<AgentTurnResponse>(text, get().sessionId, effectiveSource)
-      .then((res) => get().applyResponse(res))
+      .then((res) => { if (!stale()) get().applyResponse(res) })
       .catch((e) => {
+        if (stale()) return
         console.error('Agent 调用失败', e)
         set((state) => ({
           humanState: viaDigitalHuman ? 'error' : state.humanState,
@@ -461,7 +477,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
         })
       })
       .finally(() => {
-        set({ thinking: false })
+        if (!stale()) set({ thinking: false })
       })
   },
   confirm: (id, options = {}) => {

@@ -35,6 +35,7 @@ function normalizeIssue(r: ApiIssue, index: number): Issue {
     meta: `${r.locationId || '未知位置'} · ${r.skuId || '多 SKU'}`,
     time: `${String(r.detectedAt || '').slice(11, 16)} 发现`,
     diag: r.description || '',
+    confidence: typeof r.confidence === 'number' ? r.confidence : 0,
     metrics: metrics as [string, string][],
     cause: r.rootCause || '',
     sols: [],

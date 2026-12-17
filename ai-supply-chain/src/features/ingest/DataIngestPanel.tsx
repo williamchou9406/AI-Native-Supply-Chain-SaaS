@@ -20,13 +20,15 @@ export default function DataIngestPanel() {
   const fields = schemas[type]
 
   const handleManualSubmit = async () => {
+    let succeeded = false
     if (USE_API) {
       try {
         const res = await api<{ batch: ImportBatch; errors: { field: string; reason: string }[] }>('/api/ingest/manual', {
           method: 'POST', body: { type, values },
         })
         setBatch(res.batch)
-        setNotice(res.errors.length === 0
+        succeeded = res.errors.length === 0
+        setNotice(succeeded
           ? `✓ 后端已接收：批次 ${res.batch.batchId}，进入标准对象管线`
           : `✗ ${res.errors.length} 项校验未通过：${res.errors.map((e) => e.reason).join('；')}`)
       } catch (e) {
@@ -34,9 +36,11 @@ export default function DataIngestPanel() {
         setNotice(`✗ 录入失败：${e instanceof Error ? e.message : '后端不可用'}`)
       }
     } else {
+      succeeded = true
       setNotice('✓ 数据已通过本地校验（当前未连接服务端）')
     }
-    setValues({})
+    // 仅在提交成功后清空，失败时保留用户输入便于修正重试。
+    if (succeeded) setValues({})
   }
 
   const handleFile = async (file: File | undefined) => {

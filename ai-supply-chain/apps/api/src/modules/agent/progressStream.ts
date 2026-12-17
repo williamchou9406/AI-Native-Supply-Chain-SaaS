@@ -11,6 +11,17 @@ interface ProgressEvent extends Record<string, unknown> {
 
 const history = new Map<string, ProgressEvent[]>()
 const lastSeq = new Map<string, number>()
+const MAX_PLANS = 1000
+
+/** 容量淘汰最旧的 planId，避免长期运行时按随机 planId 无限累积内存。 */
+function trimHistory() {
+  while (history.size > MAX_PLANS) {
+    const oldest = history.keys().next().value
+    if (oldest === undefined) break
+    history.delete(oldest)
+    lastSeq.delete(oldest)
+  }
+}
 
 export function publishProgress(planId: string, payload: Record<string, unknown>) {
   const events = history.get(planId) || []
@@ -21,7 +32,8 @@ export function publishProgress(planId: string, payload: Record<string, unknown>
   }
   events.push(event)
   if (events.length > 100) events.shift()
-  history.set(planId, events)
+  if (!history.has(planId)) history.set(planId, events)
+  trimHistory()
   progressEmitter.emit(`plan:${planId}`, event)
 }
 

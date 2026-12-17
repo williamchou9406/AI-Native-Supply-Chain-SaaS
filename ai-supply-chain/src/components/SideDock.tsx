@@ -11,7 +11,10 @@ const items: { id: ScreenId; label: string; icon: JSX.Element }[] = [
 ]
 
 export default function SideDock() {
-  const { screen, setScreen, dockFolded, toggleDock } = useUIStore()
+  const screen = useUIStore((s) => s.screen)
+  const setScreen = useUIStore((s) => s.setScreen)
+  const dockFolded = useUIStore((s) => s.dockFolded)
+  const toggleDock = useUIStore((s) => s.toggleDock)
   const dockRef = useRef<HTMLDivElement>(null)
   const drag = useRef(false)
   const offset = useRef({ x: 0, y: 0 })

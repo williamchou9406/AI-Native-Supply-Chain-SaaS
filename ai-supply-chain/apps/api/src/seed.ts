@@ -3,21 +3,34 @@ import { config } from './config'
 
 function id() { return crypto.randomUUID() }
 
-/** 所有种子账号口令均可通过环境变量注入；生产环境强制要求全部设置。 */
-const SEED_PASSWORDS = [
-  process.env.SEED_ADMIN_PASSWORD || 'Admin@123456',
-  process.env.SEED_USER_PASSWORD || 'User@123456',
-  process.env.SEED_MANAGER_PASSWORD || 'demo1234',
-  process.env.SEED_CITY_MANAGER_PASSWORD || 'demo1234',
-  process.env.SEED_PLANNER_PASSWORD || 'demo1234',
-  process.env.SEED_WAREHOUSE_PASSWORD || 'demo1234',
-]
+const SEED_PASSWORD_KEYS = [
+  'SEED_ADMIN_PASSWORD', 'SEED_USER_PASSWORD', 'SEED_MANAGER_PASSWORD',
+  'SEED_CITY_MANAGER_PASSWORD', 'SEED_PLANNER_PASSWORD', 'SEED_WAREHOUSE_PASSWORD',
+] as const
+
+const SEED_PASSWORD_DEFAULTS: Record<(typeof SEED_PASSWORD_KEYS)[number], string> = {
+  SEED_ADMIN_PASSWORD: 'Admin@123456',
+  SEED_USER_PASSWORD: 'User@123456',
+  SEED_MANAGER_PASSWORD: 'demo1234',
+  SEED_CITY_MANAGER_PASSWORD: 'demo1234',
+  SEED_PLANNER_PASSWORD: 'demo1234',
+  SEED_WAREHOUSE_PASSWORD: 'demo1234',
+}
+
+function resolveSeedPasswords(): string[] {
+  if (config.isProduction) {
+    const missing = SEED_PASSWORD_KEYS.filter((key) => !process.env[key])
+    if (missing.length) {
+      throw new Error(`生产环境必须设置全部 SEED_*_PASSWORD 环境变量才能初始化账号，缺少：${missing.join(', ')}`)
+    }
+  }
+  return SEED_PASSWORD_KEYS.map((key) => process.env[key] || SEED_PASSWORD_DEFAULTS[key])
+}
+
+const SEED_PASSWORDS = resolveSeedPasswords()
 
 export async function seed() {
   await migrateLegacyScopes()
-  if (config.isProduction && (SEED_PASSWORDS.some((value) => !value))) {
-    throw new Error('生产环境必须设置全部 SEED_*_PASSWORD 环境变量才能初始化账号')
-  }
 
   const existing = await db.query('SELECT id FROM tenants LIMIT 1')
   if (existing.length === 0) {

@@ -11,7 +11,7 @@ function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
 }
 
 interface ApiOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'PUT'
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
   body?: unknown
   auth?: boolean
 }
@@ -171,7 +171,29 @@ export function setToken(token: string) { storage().setItem('supply_token', toke
 export function clearToken() { storage().removeItem('supply_token') }
 export function getToken() { return storage().getItem('supply_token') }
 
-/** 上传文件（Excel 导入） */
+/** 上传 FormData（组织与人员批量导入等） */
+export async function uploadForm<T>(path: string, form: FormData): Promise<T> {
+  const token = storage().getItem('supply_token')
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: form,
+  })
+  let json: ApiEnvelope<T> & { message?: string }
+  try { json = await res.json() as ApiEnvelope<T> & { message?: string } }
+  catch { json = { code: res.status, message: '服务返回了无法解析的响应', data: undefined as T } }
+  if (!res.ok || json.code !== 0) {
+    console.error(`API 错误 ${path}:`, json.message)
+    if (res.status === 401) {
+      clearToken()
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('auth:unauthorized', { detail: json.message || '登录状态已失效' }))
+    }
+    throw new Error(json.message || `请求失败 (${res.status})`)
+  }
+  return json.data
+}
+
+/** 上传文件（Excel 导入）：错误解析、401 处理与 uploadForm 保持一致。 */
 export async function uploadFile<T>(path: string, file: File, type: string): Promise<T> {
   const token = storage().getItem('supply_token')
   const form = new FormData()
@@ -182,10 +204,16 @@ export async function uploadFile<T>(path: string, file: File, type: string): Pro
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: form,
   })
-  const json = await res.json() as ApiEnvelope<T> & { message?: string }
+  let json: ApiEnvelope<T> & { message?: string }
+  try { json = await res.json() as ApiEnvelope<T> & { message?: string } }
+  catch { json = { code: res.status, message: '服务返回了无法解析的响应', data: undefined as T } }
   if (!res.ok || json.code !== 0) {
     console.error(`上传错误 ${path}:`, json.message)
-    throw new Error(json.message || '上传失败')
+    if (res.status === 401) {
+      clearToken()
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('auth:unauthorized', { detail: json.message || '登录状态已失效' }))
+    }
+    throw new Error(json.message || `上传失败 (${res.status})`)
   }
   return json.data
 }

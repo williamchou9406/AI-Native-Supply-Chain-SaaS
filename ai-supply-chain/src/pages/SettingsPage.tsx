@@ -6,7 +6,6 @@ import { useAvatarStore } from '../store/avatar'
 import { useUIStore } from '../store/ui'
 import { AvatarCanvas } from '../features/avatar/AvatarCanvas'
 import { personaOptions } from '../utils/personaCopy'
-import UserAuthorizationPanel from '../features/admin/UserAuthorizationPanel'
 
 const connectors: [string, string, string, boolean][] = [
   ['支','支付宝 POS','销售明细 / 退货（只读）',true],
@@ -71,7 +70,7 @@ export default function SettingsPage() {
             <div className="card">
               <h3><span className="tag ren-bg">▤</span>自定义页面</h3>
               <div className="set-row"><div><div className="t">悬浮功能坞</div><div className="d">可拖动位置、可收起到页面侧边；图标点击进入对应功能页</div></div><Toggle label="悬浮功能坞" checked={!dockFolded} onChange={toggleDock} /></div>
-              <div className="set-row"><div><div className="t">组件拖拽编排</div><div className="d">显示或隐藏首页模块，拖动调整顺序</div></div><Toggle /></div>
+              <div className="set-row"><div><div className="t">组件拖拽编排</div><div className="d">显示或隐藏首页模块，拖动调整顺序</div></div><Toggle disabled label="组件拖拽编排（演示占位，暂未开放）" /></div>
               <div className="set-row"><div><div className="t">默认落地页</div><div className="d">登录后优先进入的页面</div></div><span className="chip">首页 / home</span></div>
               <div className="set-row"><div><div className="t">功能域顺序</div><div className="d">功能坞图标排序</div></div><span className="chip">人 → 场 → 货 → 物流</span></div>
             </div>
@@ -79,8 +78,8 @@ export default function SettingsPage() {
               <h3><span className="tag chang-bg">🌐</span>虚拟网址 & OSS 跳转</h3>
               <div className="set-row"><div><div className="t">自定义域名</div><div className="d">绑定企业二级域名与 HTTPS 证书</div></div></div>
               <div className="url-box">https://<b>supply.yourcompany.com</b>/home</div>
-              <div className="set-row" style={{ marginTop: 8 }}><div><div className="t">虚拟路径映射</div><div className="d">如 /goods/sku001 直达商品详情</div></div><Toggle /></div>
-              <div className="set-row"><div><div className="t">OSS 跳转与预览</div><div className="d">文件/图片/报表默认跳转，私有桶签名 URL，权限继承</div></div><Toggle /></div>
+              <div className="set-row" style={{ marginTop: 8 }}><div><div className="t">虚拟路径映射</div><div className="d">如 /goods/sku001 直达商品详情</div></div><Toggle disabled label="虚拟路径映射（演示占位，暂未开放）" /></div>
+              <div className="set-row"><div><div className="t">OSS 跳转与预览</div><div className="d">文件/图片/报表默认跳转，私有桶签名 URL，权限继承</div></div><Toggle disabled label="OSS 跳转与预览（演示占位，暂未开放）" /></div>
             </div>
           </div>
           <div className="card" style={{ marginTop: 16 }}>
@@ -93,7 +92,6 @@ export default function SettingsPage() {
               {connectors.map((c) => <div key={c[0]} className="connector"><div className="ci">{c[0]}</div><div><div className="cn">{c[1]}</div><div className="cd">{c[2]}</div></div><div className="spacer" /><span className={`status ${c[3] ? 'on' : 'off'}`}>{c[3] ? '已连接' : c[0] === '+' ? '添加' : '沙箱联调'}</span></div>)}
             </div>
           </div>
-          <UserAuthorizationPanel />
           <DataIngestPanel />
 
           <div className="card" style={{ marginTop: 16 }}>
@@ -101,7 +99,7 @@ export default function SettingsPage() {
             <div className="set-row"><div><div className="t">外观模式</div><div className="d">浅色 / 深色 / 跟随系统（右上角可实时切换）</div></div><span className="chip">跟随系统</span></div>
             <div className="set-row"><div><div className="t">人场货调色板</div><div className="d">发布会经典 / 柔和 / 高对比 / 色弱友好</div></div><span className="chip">发布会经典</span></div>
             <div className="set-row"><div><div className="t">字号与密度</div><div className="d">舒适 / 紧凑</div></div><span className="chip">舒适</span></div>
-            <div className="set-row"><div><div className="t">动效强度</div><div className="d">发布会风格平滑过渡</div></div><Toggle /></div>
+            <div className="set-row"><div><div className="t">动效强度</div><div className="d">发布会风格平滑过渡</div></div><Toggle disabled label="动效强度（演示占位，暂未开放）" /></div>
           </div>
         </div>
       </Win>

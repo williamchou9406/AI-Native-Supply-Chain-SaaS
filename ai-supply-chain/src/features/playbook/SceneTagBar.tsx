@@ -10,6 +10,11 @@ interface Props {
   onSaved: (scenes: PlaybookScenePreference[], memory: string) => void
 }
 
+type DraftScene = PlaybookScenePreference & { _key: string }
+function withKeys(items: PlaybookScenePreference[]): DraftScene[] {
+  return items.map((item) => ({ ...item, _key: crypto.randomUUID() }))
+}
+
 function move<T>(items: T[], from: number, to: number): T[] {
   if (from < 0 || to < 0 || from >= items.length || to >= items.length || from === to) return items
   const next = [...items]
@@ -21,32 +26,32 @@ function move<T>(items: T[], from: number, to: number): T[] {
 export default function SceneTagBar({ scenes, active, defaultScenes, onSelect, onSaved }: Props) {
   const [expanded, setExpanded] = useState(true)
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState<PlaybookScenePreference[]>(scenes)
+  const [draft, setDraft] = useState<DraftScene[]>(() => withKeys(scenes))
   const [newTag, setNewTag] = useState('')
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
   const dragIndex = useRef<number | null>(null)
 
-  useEffect(() => { if (!editing) setDraft(scenes) }, [scenes, editing])
+  useEffect(() => { if (!editing) setDraft(withKeys(scenes)) }, [scenes, editing])
 
   const visible = useMemo(() => scenes.filter((item) => !item.hidden), [scenes])
   const displayed = editing || expanded ? scenes : visible
 
   const startEdit = () => {
-    setDraft(scenes.map((item) => ({ ...item })))
+    setDraft(withKeys(scenes))
     setEditing(true)
     setMessage('')
   }
 
   const cancelEdit = () => {
-    setDraft(scenes.map((item) => ({ ...item })))
+    setDraft(withKeys(scenes))
     setEditing(false)
     setMessage('')
   }
 
   const save = () => {
     const cleaned = draft
-      .map((item) => ({ ...item, name: item.name.trim() }))
+      .map((item) => ({ name: item.name.trim(), hidden: item.hidden, custom: item.custom }))
       .filter((item) => item.name)
     if (!cleaned.length) { setMessage('至少保留一个场景标签'); return }
     setSaving(true)
@@ -69,15 +74,15 @@ export default function SceneTagBar({ scenes, active, defaultScenes, onSelect, o
     if (draft.some((item) => item.name.toLowerCase() === name.toLowerCase())) {
       setMessage('标签已存在'); return
     }
-    setDraft([...draft, { name, hidden: false, custom: true }])
+    setDraft([...draft, { name, hidden: false, custom: true, _key: crypto.randomUUID() }])
     setNewTag('')
     setMessage('')
   }
 
   const resetOrder = () => {
     const map = new Map(draft.map((item) => [item.name, item]))
-    setDraft(defaultScenes.map((name) => map.get(name) || { name, hidden: false, custom: false })
-      .concat(draft.filter((item) => !defaultScenes.includes(item.name))))
+    setDraft(withKeys(defaultScenes.map((name) => map.get(name) || { name, hidden: false, custom: false })
+      .concat(draft.filter((item) => !defaultScenes.includes(item.name)))))
   }
 
   if (!editing) {
@@ -118,7 +123,7 @@ export default function SceneTagBar({ scenes, active, defaultScenes, onSelect, o
       <div className="scene-editor-list">
         {draft.map((item, index) => (
           <div
-            key={`${item.name}-${index}`}
+            key={item._key || `${item.name}-${index}`}
             className="scene-editor-row"
             draggable
             onDragStart={() => { dragIndex.current = index }}

@@ -5,13 +5,11 @@ interface Bucket { count: number; resetAt: number }
 const buckets = new Map<string, Bucket>()
 
 function clientKey(req: Request) {
-  // 限流注册在鉴权之前，req.user 尚不存在；优先用 token 前缀做用户维度键，避免同 IP 用户互相挤占配额。
-  const auth = req.headers.authorization
-  if (auth?.startsWith('Bearer ')) {
-    const token = auth.slice(7)
-    if (token.length >= 16) return `u:${token.slice(0, 16)}`
-  }
-  return req.ip || req.socket.remoteAddress || 'unknown'
+  // 限流键必须使用不可伪造的传输层来源：socket 地址不经过 X-Forwarded-For 等请求头。
+  // 若部署在可信代理后，由代理清洗头信息后配置 TRUST_PROXY；否则一律按 socket 分桶，防止换头绕过。
+  const socketIp = req.socket.remoteAddress
+  if (socketIp) return `ip:${socketIp}`
+  return 'ip:unknown'
 }
 
 export function rateLimit(prefix: string, max: number, windowMs: number) {

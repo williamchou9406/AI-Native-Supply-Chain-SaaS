@@ -13,7 +13,9 @@ if (process.env.NODE_ENV !== 'production' || process.env.SEED_ON_START === 'true
 startScheduler()
 const cleanupTimer = setInterval(trimRateLimitBuckets, 60_000)
 cleanupTimer.unref?.()
-const tokenCleanupTimer = setInterval(() => { void cleanupRevokedTokens() }, 60 * 60_000)
+const tokenCleanupTimer = setInterval(() => {
+  cleanupRevokedTokens().catch((err) => console.error('清理撤销令牌失败：', err))
+}, 60 * 60_000)
 tokenCleanupTimer.unref?.()
 
 const app = createApp()

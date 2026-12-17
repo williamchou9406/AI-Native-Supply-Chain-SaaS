@@ -33,7 +33,8 @@ authRouter.post('/login', rateLimit('login', config.rateLimit.loginMax, 15 * 60_
 
   const authUser: AuthUser = {
     id: user.id, tenantId: user.tenantId, name: user.name, role: user.role, scope: user.scope,
-    amountPermission: user.amountPermission,
+    amountPermission: user.amountPermission, tokenVersion: user.tokenVersion,
+    permissionCodes: user.permissionCodes, permissionsConfigured: user.permissionsConfigured,
   }
   const scope = await resolveScope(authUser)
   ok(res, {
@@ -71,16 +72,24 @@ authRouter.post('/register', rateLimit('register', config.rateLimit.registerMax,
   const exists = await db.query('SELECT id FROM users WHERE username=?', [username])
   if (exists.length > 0) { fail(res, 409, '该账号已被注册'); return }
 
-  const tenantRows = await db.query('SELECT id FROM tenants LIMIT 1')
+  const tenantRows = await db.query('SELECT id FROM tenants ORDER BY created_at LIMIT 1')
   if (tenantRows.length === 0) { fail(res, 500, '系统尚未初始化租户'); return }
   const tenantId = tenantRows[0].id as string
 
-  // 注册用户一律为普通用户（店长），不能自助注册管理员
-  await db.execute(
-    'INSERT INTO users(id,tenant_id,username,name,role,scope,password,created_at) VALUES(?,?,?,?,?,?,?,?)',
-    [crypto.randomUUID(), tenantId, username, name, '店长', '待管理员分配 · 暂无可见数据范围',
-      bcrypt.hashSync(password, 10), new Date().toISOString()],
-  )
+  // 注册用户一律为普通用户（店长），不能自助注册管理员。
+  // 唯一索引兜底并发同名竞争，冲突时返回 409 而非 500。
+  try {
+    await db.execute(
+      'INSERT INTO users(id,tenant_id,username,name,role,scope,password,created_at) VALUES(?,?,?,?,?,?,?,?)',
+      [crypto.randomUUID(), tenantId, username, name, '店长', '待管理员分配 · 暂无可见数据范围',
+        bcrypt.hashSync(password, 10), new Date().toISOString()],
+    )
+  } catch (error) {
+    if (/unique|constraint/i.test(error instanceof Error ? error.message : String(error))) {
+      fail(res, 409, '该账号已被注册'); return
+    }
+    throw error
+  }
   ok(res, { username, name, role: '店长' })
 })
 

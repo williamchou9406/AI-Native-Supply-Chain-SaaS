@@ -12,7 +12,14 @@ const screens: { id: ScreenId; label: string }[] = [
 ]
 
 export default function TopBar() {
-  const { theme, palette, screen, setScreen, toggleTheme, setPalette, currentUser, logout } = useUIStore()
+  const theme = useUIStore((s) => s.theme)
+  const palette = useUIStore((s) => s.palette)
+  const screen = useUIStore((s) => s.screen)
+  const setScreen = useUIStore((s) => s.setScreen)
+  const toggleTheme = useUIStore((s) => s.toggleTheme)
+  const setPalette = useUIStore((s) => s.setPalette)
+  const currentUser = useUIStore((s) => s.currentUser)
+  const logout = useUIStore((s) => s.logout)
 
   return (
     <header className="topbar">

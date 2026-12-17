@@ -6,7 +6,7 @@ import { getFinanceSummary } from '../analytics/financeAnalytics'
 import { listIssues, getIssue, listSolutions, confirmIssue } from '../domain/issueService'
 import { advanceTask, listTasks } from '../domain/taskService'
 import { manualIngest } from '../domain/ingestService'
-import { createConfirmation, consumeConfirmation, peekConfirmation } from './confirmationService'
+import { createConfirmation, consumeConfirmation, peekConfirmation, releaseConfirmation } from './confirmationService'
 import type { ConfirmationChecklistItem, ConfirmationPayload } from './confirmationService'
 import { recordEvent } from '../memory/behaviorEventService'
 import { routeIntent } from './mockIntentRouter'
@@ -17,6 +17,9 @@ import { getSession, saveSession } from './sessionStore'
 import { resolveScope, withinScope } from '../auth/scopeService'
 import { industries } from '../catalog/catalogFixtures'
 import type { AgentContext, AgentTurnResponse, PlanView, ToolCallView } from './agentTypes'
+
+/** 与 REST 入口 tasks.ts 的推进角色白名单保持一致 */
+const TASK_ADVANCE_ROLES = ['仓库主管', '城市经理', '供应链计划', '系统管理员']
 
 function base(ctx: AgentContext, sessionId: string): AgentTurnResponse {
   void ctx
@@ -677,6 +680,32 @@ async function playbookPlanAnswer(ctx: AgentContext, res: AgentTurnResponse, com
   res.answer = `已生成「${template.name} × ${command.scene}」预案：人 ${snapshot.people} / 场 ${snapshot.locations} / 货 ${snapshot.goods} / 运单 ${snapshot.shipments} / 预警 ${snapshot.issues} / 任务 ${snapshot.tasks}。\n依据：权限内实时态势，已按当前人场货快照设计。\n下一步：确认清单参数，我再请你授权执行。`
 }
 
+/** 组织权限习惯建议：基于 active 记忆与当前组织树，给出大区划分与角色权限组合建议。 */
+async function orgHabitAnswer(ctx: AgentContext, res: AgentTurnResponse): Promise<void> {
+  const [memories, nodeRows, groupRows] = await Promise.all([
+    db.query<{ content: string; kind: string; hit_count: number }>(
+      `SELECT content,kind,hit_count FROM agent_memories
+       WHERE tenant_id=? AND user_id=? AND status='active'
+       ORDER BY hit_count DESC LIMIT 5`, [ctx.tenantId, ctx.id]),
+    db.query<{ kind: string; name: string }>('SELECT kind,name FROM org_nodes WHERE tenant_id=?', [ctx.tenantId]),
+    db.query<{ name: string }>('SELECT name FROM region_groups WHERE tenant_id=?', [ctx.tenantId]),
+  ])
+  res.toolCalls.push(tool('org_habit_suggest', `memories=${memories.length}`, `${nodeRows.length} 个节点 / ${groupRows.length} 个大区`))
+  const habits = memories.map((m) => m.content).filter((c) => /org\.|region\.|hierarchy\./.test(c))
+  const cityCount = nodeRows.filter((n) => n.kind === 'city').length
+  const storeCount = nodeRows.filter((n) => n.kind === 'store').length
+  const suggestions = [
+    `当前组织树含 ${cityCount} 个城市、${storeCount} 个门店，已划分 ${groupRows.length} 个业务大区。`,
+    habits.length
+      ? `根据你近期的 ${habits.length} 条组织权限习惯：${habits.slice(0, 3).join('；')}。建议复用这些大区划分与角色权限组合。`
+      : '尚未沉淀组织权限习惯。多次使用拖拽赋权与自定义大区后，我会记住你的常见划分并给出建议。',
+    '提醒：下级权限需真小于上级；等于上级时需上级管理者授权确认。',
+  ]
+  res.answer = suggestions.join('\n')
+  res.source = '组织权限记忆 + 实时组织树 v2.3'
+  void recordEvent(ctx, 'org.suggestion', undefined, { summary: '查看组织权限习惯建议', memories: memories.length })
+}
+
 export async function handleMessage(ctx: AgentContext, message: string, sessionId?: string): Promise<AgentTurnResponse> {
   const sid = sessionId || crypto.randomUUID()
   const existing = await db.query<{ user_id: string }>(
@@ -789,6 +818,8 @@ export async function handleMessage(ctx: AgentContext, message: string, sessionI
       [ctx.tenantId, ctx.id])
     res.toolCalls.push(tool('list_memories', 'limit=5', `${rows.length} 条记忆`))
     res.answer = rows.length ? `已记录 ${rows.length} 条偏好/未完成事项：${rows.map((r) => r.content).join('；')}。` : '暂无长期记忆。'
+  } else if (intent === 'org') {
+    await orgHabitAnswer(ctx, res)
   } else {
     const ans = await askAi({ question: message, tenantId: ctx.tenantId, userId: ctx.id, scope: ctx.scope, role: ctx.role })
     res.answer = ans.text
@@ -823,6 +854,8 @@ async function scopeAllowsConfirmation(ctx: AgentContext, scope: Awaited<ReturnT
     return solRows.length > 0
   }
   if (action === 'advance_task') {
+    // 与 REST 入口 /tasks/:id/advance 的角色白名单保持一致，防止店长借 Agent 确认越权推进
+    if (!TASK_ADVANCE_ROLES.includes(ctx.role)) return false
     const rows = await db.query('SELECT issue_id FROM tasks WHERE id=? AND tenant_id=?', [String(data.taskId), ctx.tenantId])
     const issue = rows.length ? await getIssue(ctx.tenantId, String(rows[0].issue_id)) : null
     return !!issue && withinScope(scope, issue.location_id)
@@ -852,10 +885,17 @@ export async function handleConfirm(
   const payload = await peekConfirmation(ctx, confirmationId)
   if (!payload) { res.humanState = 'error'; res.answer = '确认令牌无效、过期或已被使用。'; return res }
   if (payload.checklist?.length) {
+    const rawValues = options.values || {}
+    if (Object.keys(rawValues).length > 50) {
+      res.humanState = 'error'; res.answer = '提交参数过多，请刷新后重试。'; return res
+    }
     payload.checklist = payload.checklist.map((item) => {
-      const hasValue = Object.prototype.hasOwnProperty.call(options.values || {}, item.id)
-      const value = hasValue ? String(options.values?.[item.id]) : item.suggestedValue
-      const edited = hasValue && value !== item.suggestedValue
+      const hasValue = Object.prototype.hasOwnProperty.call(rawValues, item.id)
+      // fixed 项不允许被篡改；select 项必须是候选值之一。
+      const allowed = !hasValue || (item.fieldType !== 'fixed'
+        && (item.fieldType !== 'select' || !item.options?.length || item.options.includes(String(rawValues[item.id]))))
+      const value = hasValue && allowed ? String(rawValues[item.id]) : item.suggestedValue
+      const edited = hasValue && allowed && value !== item.suggestedValue
       return {
         ...item,
         suggestedValue: value,
@@ -874,6 +914,12 @@ export async function handleConfirm(
   }
   const consumed = await consumeConfirmation(ctx, confirmationId, payload)
   if (!consumed) { res.humanState = 'error'; res.answer = '确认令牌已被使用，请勿重复提交。'; return res }
+
+  const failAfterConsume = async (answer: string) => {
+    await releaseConfirmation(ctx, confirmationId)
+    res.humanState = 'error'; res.answer = answer
+    return res
+  }
 
   const stage = payload.stage || 'plan'
   const plan = payload.data.plan as PlanView | undefined
@@ -937,7 +983,7 @@ export async function handleConfirm(
   if (payload.action === 'confirm_issue') {
     const scopedIssue = await getIssue(ctx.tenantId, String(payload.data.issueId))
     if (!scopedIssue || !withinScope(scope, scopedIssue.location_id)) {
-      res.humanState = 'error'; res.answer = '授权失败：目标超出当前数据权限范围。'; return res
+      return failAfterConsume('授权失败：目标超出当前数据权限范围。')
     }
     const result = await confirmIssue(ctx, String(payload.data.issueId), String(payload.data.solutionId), 'confirm')
     if (result.ok) {
@@ -953,14 +999,16 @@ export async function handleConfirm(
         '全部节点已进入自动追踪，后续回执会更新到同一单据',
       ]
     } else {
-      res.answer = `${result.code}：${result.message}`
-      res.humanState = 'error'
+      return failAfterConsume(`${result.code}：${result.message}`)
     }
   } else if (payload.action === 'advance_task') {
+    if (!TASK_ADVANCE_ROLES.includes(ctx.role)) {
+      return failAfterConsume('授权失败：当前角色无权推进任务。')
+    }
     const rows = await db.query('SELECT issue_id FROM tasks WHERE id=? AND tenant_id=?', [String(payload.data.taskId), ctx.tenantId])
     const taskIssue = rows.length ? await getIssue(ctx.tenantId, String(rows[0].issue_id)) : null
     if (!taskIssue || !withinScope(scope, taskIssue.location_id)) {
-      res.humanState = 'error'; res.answer = '授权失败：任务超出当前数据权限范围。'; return res
+      return failAfterConsume('授权失败：任务超出当前数据权限范围。')
     }
     const result = await advanceTask(ctx, String(payload.data.taskId))
     const statusLabel: Record<string, string> = { approved: '待审批', executing: '执行中', done: '已完成' }
@@ -972,7 +1020,7 @@ export async function handleConfirm(
       const rows = await db.query<{ id: string }>('SELECT id FROM locations WHERE tenant_id=? AND (id=? OR name=?)',
         [ctx.tenantId, location, location])
       if (!rows.length || !withinScope(scope, String(rows[0].id))) {
-        res.humanState = 'error'; res.answer = '授权失败：录入地点超出当前数据权限范围。'; return res
+        return failAfterConsume('授权失败：录入地点超出当前数据权限范围。')
       }
     }
     const result = await manualIngest(ctx, String(payload.data.type), values)
@@ -988,20 +1036,34 @@ export async function handleConfirm(
     await db.execute(`UPDATE agent_plans SET status=?,plan=?,updated_at=? WHERE id=? AND tenant_id=? AND user_id=?`,
       ['executing', JSON.stringify(activePlan), now, activePlan.planId, ctx.tenantId, ctx.id])
     const documentTitle = execution.title || activePlan.scenario
+    const manualTitles: string[] = []
     const items = activePlan.items.map((item, index) => {
-      const next = {
-        ...item,
-        status: 'done' as const,
-        progress: 100,
-        result: `单据《${documentTitle}》已生成；已按确认参数自动执行完成`,
-      }
+      const isManual = item.risk === 'manual' || item.status === 'manual_required'
+      if (isManual) manualTitles.push(item.title)
+      const next = isManual
+        ? {
+          ...item,
+          status: 'manual_required' as const,
+          result: `单据《${documentTitle}》已生成；该节点需人工回传/审核后继续，未自动完成`,
+        }
+        : {
+          ...item,
+          status: 'done' as const,
+          progress: 100,
+          result: `单据《${documentTitle}》已生成；已按确认参数自动执行完成`,
+        }
       publishProgress(activePlan.planId, { item: next, index, total: activePlan.items.length })
       return next
     })
-    await db.execute('UPDATE agent_plans SET status=?,plan=?,updated_at=? WHERE id=?', ['done', JSON.stringify({ ...activePlan, items, status: 'done' }), new Date().toISOString(), activePlan.planId])
-    res.plans = [{ ...activePlan, items, status: 'done' }]
+    const finalStatus = manualTitles.length ? 'executing' : 'done'
+    await db.execute('UPDATE agent_plans SET status=?,plan=?,updated_at=? WHERE id=? AND tenant_id=? AND user_id=?',
+      [finalStatus, JSON.stringify({ ...activePlan, items, status: finalStatus }), new Date().toISOString(), activePlan.planId, ctx.tenantId, ctx.id])
+    res.plans = [{ ...activePlan, items, status: finalStatus }]
     const executionLabel: Record<string, string> = { expiry: '临期处置', inspection: '全盘巡检', playbook: '预案执行', festival: '节日方案', revision: '方案调整', generic: '方案执行' }
-    res.answer = `任务清单执行授权已完成：${executionLabel[execution.kind] || '方案执行'}草稿《${documentTitle}》已生成，${items.length} 项进度已全部同步。`
+    const autoCount = items.length - manualTitles.length
+    res.answer = manualTitles.length
+      ? `任务清单执行授权已完成：${executionLabel[execution.kind] || '方案执行'}草稿《${documentTitle}》已生成，${autoCount} 项自动节点已执行；以下 ${manualTitles.length} 项需人工回传/审核后继续：${manualTitles.join('、')}。`
+      : `任务清单执行授权已完成：${executionLabel[execution.kind] || '方案执行'}草稿《${documentTitle}》已生成，${items.length} 项进度已全部同步。`
   }
   if (res.humanState === 'executing') res.humanState = 'speaking'
   return res

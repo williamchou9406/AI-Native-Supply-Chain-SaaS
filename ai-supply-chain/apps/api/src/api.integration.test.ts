@@ -8,13 +8,14 @@ import { signToken } from './middleware/auth'
 const app = createApp()
 
 async function tokenFor(username: string) {
-  const rows = await db.query<{ id: string; tenant_id: string; name: string; role: string; scope: string; amount_permission: number }>(
-    'SELECT id,tenant_id,name,role,scope,amount_permission FROM users WHERE username=?', [username],
+  const rows = await db.query<{ id: string; tenant_id: string; name: string; role: string; scope: string; amount_permission: number; token_version: number }>(
+    'SELECT id,tenant_id,name,role,scope,amount_permission,token_version FROM users WHERE username=?', [username],
   )
   return signToken({
     id: String(rows[0].id), tenantId: String(rows[0].tenant_id), name: String(rows[0].name),
     role: String(rows[0].role), scope: String(rows[0].scope),
     amountPermission: ['城市经理', '供应链计划', '系统管理员'].includes(String(rows[0].role)) || Number(rows[0].amount_permission) === 1,
+    tokenVersion: Number(rows[0].token_version ?? 0),
   })
 }
 
@@ -468,12 +469,13 @@ describe('账号体系：登录与注册', () => {
     const stale = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${beforeToken}`)
     expect(stale.status).toBe(401)
 
-    const updatedRows = await db.query<{ id: string; tenant_id: string; name: string; role: string; scope: string; amount_permission: number }>(
-      'SELECT id,tenant_id,name,role,scope,amount_permission FROM users WHERE username=?', [uname],
+    const updatedRows = await db.query<{ id: string; tenant_id: string; name: string; role: string; scope: string; amount_permission: number; token_version: number }>(
+      'SELECT id,tenant_id,name,role,scope,amount_permission,token_version FROM users WHERE username=?', [uname],
     )
     const freshToken = signToken({
       id: String(updatedRows[0].id), tenantId: String(updatedRows[0].tenant_id), name: String(updatedRows[0].name),
       role: String(updatedRows[0].role), scope: String(updatedRows[0].scope), amountPermission: true,
+      tokenVersion: Number(updatedRows[0].token_version ?? 0),
     })
     const after = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${freshToken}`)
     expect(after.status).toBe(200)
@@ -587,7 +589,11 @@ describe('场景预案标签偏好', () => {
     expect(confirmed.body.data.humanState).toBe('speaking')
     expect(confirmed.body.data.answer).toContain('执行授权')
     expect(confirmed.body.data.answer).not.toMatch(/\b[0-9a-f]{8}\b/)
-    expect(confirmed.body.data.plans[0].items.every((item: { status: string; progress: number }) => item.status === 'done' && item.progress === 100)).toBe(true)
+    // 自动节点 done/100%；人工节点保留 manual_required，不伪装自动完成。
+    expect(confirmed.body.data.plans[0].items.every((item: { status: string; progress: number; risk: string }) =>
+      item.risk === 'manual' || item.status === 'manual_required'
+        ? item.status === 'manual_required'
+        : item.status === 'done' && item.progress === 100)).toBe(true)
     // 令牌一次性消费：重复提交应被拒绝
     const replay = await request(app).post('/api/agent/confirm')
       .set('Authorization', `Bearer ${token}`)
@@ -666,5 +672,377 @@ describe('数字人行为学习与每日复盘', () => {
 
     const anomalies = await request(app).get('/api/events/anomalies').set('Authorization', `Bearer ${token}`)
     expect(anomalies.body.data.some((a: { kind: string }) => a.kind === 'plan_revision_cluster')).toBe(true)
+  })
+})
+
+describe('组织架构与细粒度权限', () => {
+  let adminToken = ''
+  let managerToken = ''
+
+  beforeAll(async () => {
+    // 直接用 signToken 签发，避免短时间多次登录触发全局限流（429）。
+    adminToken = await tokenFor('admin')
+    managerToken = await tokenFor('manager_li')
+  })
+
+  it('总览返回四类连接器、权限点与官方授权说明，且不泄露凭据', async () => {
+    const res = await request(app).get('/api/org/overview').set('Authorization', `Bearer ${adminToken}`)
+    expect(res.status).toBe(200)
+    expect(res.body.data.connectors).toHaveLength(4)
+    expect(res.body.data.permissionPoints.length).toBeGreaterThanOrEqual(10)
+    expect(res.body.data.guides.feishu.steps.length).toBeGreaterThan(0)
+    // Agent 助手为所有账号标配，不作为可配置权限点；权限点均带中文名称
+    expect(res.body.data.permissionPoints.some((p: { code: string }) => p.code === 'agent.execute')).toBe(false)
+    expect(res.body.data.permissionPoints.every((p: { name: string }) => !!p.name && !/^[a-z]+\.[a-z]+$/.test(p.name))).toBe(true)
+    expect(res.body.data.locations.length).toBeGreaterThan(0)
+    // 凭据引用必须为空（仅服务端引用位），不下发任何真实密钥值
+    expect(res.body.data.connectors.every((c: { credentialsRef: string }) => c.credentialsRef === '')).toBe(true)
+  })
+
+  it('权限矩阵返回五对象四动作、范围维度与七类角色默认授权', async () => {
+    const res = await request(app).get('/api/org/overview').set('Authorization', `Bearer ${adminToken}`)
+    expect(res.status).toBe(200)
+    const data = res.body.data
+    const codes = new Set<string>(data.permissionPoints.map((p: { code: string }) => p.code))
+    for (const mod of ['region', 'store', 'people', 'goods', 'metric']) {
+      for (const action of ['view', 'manage', 'export', 'approve']) {
+        expect(codes.has(`${mod}.${action}`)).toBe(true)
+      }
+    }
+    expect(data.permissionPoints.length).toBeGreaterThanOrEqual(20)
+    expect(data.permissionMeta?.actions).toEqual({ read: '查看', write: '管理', approve: '审批', export: '导出' })
+    expect(Object.keys(data.permissionMeta?.scopeDimensions || {})).toEqual(['region', 'city', 'store', 'warehouse', 'category'])
+    expect(data.permissionMeta?.sensitiveFields.some((f: { key: string }) => f.key === 'purchase_cost')).toBe(true)
+    const exportPoint = data.permissionPoints.find((p: { code: string }) => p.code === 'goods.export')
+    expect(exportPoint.action).toBe('export')
+    expect(exportPoint.scopeDimensions).toContain('category')
+    expect(exportPoint.fieldScope).toContain('supplier_quote')
+    const roles = new Set<string>(data.rolePermissions.map((r: { role: string }) => r.role))
+    for (const role of ['系统管理员', '总部供应链/采购', '城市经理', '店长', '门店收货员', '仓库人员', '物流人员']) {
+      expect(roles.has(role)).toBe(true)
+    }
+  })
+
+  it('非管理员不能组织同步与权限分配', async () => {
+    const sync = await request(app).post('/api/org/org/sync')
+      .set('Authorization', `Bearer ${managerToken}`).send({ provider: 'feishu' })
+    expect(sync.status).toBe(403)
+    const grant = await request(app).put('/api/org/permissions/role')
+      .set('Authorization', `Bearer ${managerToken}`)
+      .send({ role: '店长', codes: ['store.view'], dataScope: 'store' })
+    expect(grant.status).toBe(403)
+  })
+
+  it('管理员配置角色权限时支持导出动作、范围维度与敏感字段', async () => {
+    const grant = await request(app).put('/api/org/permissions/role')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ role: '物流人员', codes: ['store.view', 'goods.export'], dataScope: 'store',
+        scopeNames: ['华东配送仓'], scopeDimensions: ['warehouse', 'category'], fieldScope: ['driver_phone'] })
+    expect(grant.status).toBe(200)
+    const row = grant.body.data.find((r: { role: string; permissionCode: string }) => r.role === '物流人员' && r.permissionCode === 'goods.export')
+    expect(row).toBeDefined()
+    expect(row.scopeDimensions).toContain('warehouse')
+    expect(row.fieldScope).toContain('driver_phone')
+  })
+
+  it('OA 授权状态机：发起 → 回调成功 → 手动同步生成组织快照', async () => {
+    const start = await request(app).post('/api/org/connectors/authorize')
+      .set('Authorization', `Bearer ${adminToken}`).send({ provider: 'feishu' })
+    expect(start.status).toBe(200)
+    expect(start.body.data.status).toBe('authorizing')
+    expect(start.body.data.steps.length).toBeGreaterThan(0)
+
+    const callback = await request(app).post('/api/org/connectors/callback')
+      .set('Authorization', `Bearer ${adminToken}`).send({ provider: 'feishu' })
+    expect(callback.status).toBe(200)
+    expect(callback.body.data.status).toBe('connected')
+
+    const synced = await request(app).post('/api/org/org/sync')
+      .set('Authorization', `Bearer ${adminToken}`).send({ provider: 'feishu' })
+    expect(synced.status).toBe(200)
+    expect(synced.body.data.nodes.length).toBeGreaterThan(0)
+    expect(synced.body.data.nodes.some((n: { kind: string }) => n.kind === 'role')).toBe(true)
+  })
+
+  it('回调失败停留在授权中并允许重试', async () => {
+    await request(app).post('/api/org/connectors/authorize')
+      .set('Authorization', `Bearer ${adminToken}`).send({ provider: 'oss' })
+    const fail = await request(app).post('/api/org/connectors/callback')
+      .set('Authorization', `Bearer ${adminToken}`).send({ provider: 'oss', simulateError: true })
+    expect(fail.status).toBe(200)
+    expect(fail.body.data.connected).toBe(false)
+    expect(fail.body.data.status).toBe('authorizing')
+    const retry = await request(app).post('/api/org/connectors/callback')
+      .set('Authorization', `Bearer ${adminToken}`).send({ provider: 'oss' })
+    expect(retry.body.data.status).toBe('connected')
+  })
+
+  it('外部角色映射可保存并参与数据范围补充', async () => {
+    const mapping = await request(app).post('/api/org/org/mappings')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ provider: 'feishu', externalRole: '华东区经理', internalRole: '城市经理', scope: '杭州市' })
+    expect(mapping.status).toBe(200)
+    expect(mapping.body.data.internalRole).toBe('城市经理')
+    const overview = await request(app).get('/api/org/overview').set('Authorization', `Bearer ${adminToken}`)
+    expect(overview.body.data.orgMappings.some((m: { externalRole: string }) => m.externalRole === '华东区经理')).toBe(true)
+  })
+
+  it('角色权限分配后旧凭证失效（token_version 递增）', async () => {
+    // 先为仓库主管签发凭证（此时 token_version 基准为当前值）
+    const oldToken = await tokenFor('warehouse_chen')
+    const saved = await request(app).put('/api/org/permissions/role')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ role: '仓库主管', codes: ['store.view', 'store.manage'], dataScope: 'store', scopeNames: ['杭州龙翔桥店'] })
+    expect(saved.status).toBe(200)
+    expect(saved.body.data.some((p: { permissionCode: string }) => p.permissionCode === 'store.manage')).toBe(true)
+    expect(saved.body.data[0].scopeNames).toContain('杭州龙翔桥店')
+    // 权限分配递增 token_version，旧凭证的 ver 失配 → 401
+    const stale = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${oldToken}`)
+    expect(stale.status).toBe(401)
+  })
+
+  it('场景临时授权创建、列表展示与到期收紧开关', async () => {
+    const now = new Date()
+    const to = new Date(now.getTime() + 3 * 86400000)
+    const created = await request(app).post('/api/org/permissions/scenario')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        name: '春节餐饮大促临时提权', scene: '春节', industry: '餐饮连锁',
+        role: '店长', permissionCodes: ['goods.approve', 'people.approve'],
+        effectiveFrom: now.toISOString(), effectiveTo: to.toISOString(), autoRevoke: true,
+      })
+    expect(created.status).toBe(200)
+    expect(created.body.data.permissionCodes).toContain('goods.approve')
+    const id = created.body.data.id as string
+    const overview = await request(app).get('/api/org/overview').set('Authorization', `Bearer ${adminToken}`)
+    expect(overview.body.data.activeGrantCount).toBeGreaterThan(0)
+    const toggled = await request(app).patch(`/api/org/permissions/scenario/${id}/enabled`)
+      .set('Authorization', `Bearer ${adminToken}`).send({ enabled: false })
+    expect(toggled.status).toBe(200)
+    expect(toggled.body.data.enabled).toBe(false)
+  })
+})
+
+describe('分层组织权限体系', () => {
+  let adminToken = ''
+  let cityToken = ''
+
+  beforeAll(async () => {
+    adminToken = await tokenFor('admin')
+    cityToken = await tokenFor('city_zhang')
+  })
+
+  it('组织树一次加载：含决策层/部门/大区/城市/门店与负责人', async () => {
+    const res = await request(app).get('/api/org/tree').set('Authorization', `Bearer ${adminToken}`)
+    expect(res.status).toBe(200)
+    const { nodes, assignees, locations } = res.body.data
+    expect(nodes.length).toBeGreaterThan(5)
+    expect(nodes.some((n: { kind: string }) => n.kind === 'decision')).toBe(true)
+    expect(nodes.some((n: { kind: string }) => n.kind === 'store')).toBe(true)
+    expect(assignees.some((a: { primary: boolean }) => a.primary === true)).toBe(true)
+    expect(locations.length).toBeGreaterThan(0)
+    // 一主：同节点最多一个主负责人
+    const primaryByNode = new Map<string, number>()
+    assignees.forEach((a: { nodeId: string; primary: boolean }) => {
+      if (a.primary) primaryByNode.set(a.nodeId, (primaryByNode.get(a.nodeId) || 0) + 1)
+    })
+    expect([...primaryByNode.values()].every((count) => count === 1)).toBe(true)
+  })
+
+  it('层级约束：下级权限超出上级被拒绝', async () => {
+    const tree = await request(app).get('/api/org/tree').set('Authorization', `Bearer ${adminToken}`)
+    const store = tree.body.data.nodes.find((n: { kind: string; name: string }) => n.kind === 'store' && n.name === '杭州龙翔桥店')
+    // 子节点上级为城市经理（city scope / 3 项权限），提交全部权限 + all 范围应越权
+    const denied = await request(app).post('/api/org/tree/assign')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ nodeId: store.id, items: [{
+        userId: (await db.query<{ id: string }>('SELECT id FROM users WHERE username=?', ['manager_li']))[0].id,
+        primary: true, role: '店长', dataScope: 'all',
+        scopeNames: ['杭州龙翔桥店'], permissionCodes: ['store.view', 'goods.view', 'people.view', 'metric.view', 'people.manage'],
+      }] })
+    expect(denied.status).toBe(400)
+    expect(denied.body.message).toContain('不得超出上级')
+  })
+
+  it('层级约束：严格小于上级的权限直接通过', async () => {
+    const tree = await request(app).get('/api/org/tree').set('Authorization', `Bearer ${adminToken}`)
+    const store = tree.body.data.nodes.find((n: { kind: string; name: string }) => n.kind === 'store' && n.name === '宁波鼓楼店')
+    const liId = (await db.query<{ id: string }>('SELECT id FROM users WHERE username=?', ['manager_li']))[0].id
+    const okRes = await request(app).post('/api/org/tree/assign')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ nodeId: store.id, items: [{
+        userId: liId, primary: true, role: '店长', dataScope: 'store',
+        scopeNames: ['宁波鼓楼店'], permissionCodes: ['store.view'],
+      }] })
+    expect(okRes.status).toBe(200)
+    expect(okRes.body.data.applied).toBe(1)
+    expect(okRes.body.data.needsConfirm).toHaveLength(0)
+  })
+
+  it('层级约束：权限等于上级生成确认令牌，上级确认后写入，令牌不可重复消费', async () => {
+    const tree = await request(app).get('/api/org/tree').set('Authorization', `Bearer ${adminToken}`)
+    const store = tree.body.data.nodes.find((n: { kind: string; name: string }) => n.kind === 'store' && n.name === '深圳南山店')
+    const chenId = (await db.query<{ id: string }>('SELECT id FROM users WHERE username=?', ['warehouse_chen']))[0].id
+    // 深圳市主负责人 planner_wang：city 范围 + 4 项功能权限；构造完全相同 → 需要确认令牌
+    const equal = await request(app).post('/api/org/tree/assign')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ nodeId: store.id, items: [{
+        userId: chenId, primary: false, role: '供应链计划', dataScope: 'city',
+        scopeNames: [], permissionCodes: ['store.view', 'people.view', 'goods.view', 'metric.view'],
+      }] })
+    expect(equal.status).toBe(200)
+    expect(equal.body.data.applied).toBe(0)
+    expect(equal.body.data.needsConfirm.length).toBe(1)
+    const token = equal.body.data.needsConfirm[0].token as string
+    // 上级深圳市主负责人 planner_wang 消费令牌
+    const superiorToken = await tokenFor('planner_wang')
+    const confirmed = await request(app).post('/api/org/tree/confirm')
+      .set('Authorization', `Bearer ${superiorToken}`).send({ token })
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body.data.applied).toBe(1)
+    // 令牌一次性消费，再次使用应失败
+    const reused = await request(app).post('/api/org/tree/confirm')
+      .set('Authorization', `Bearer ${superiorToken}`).send({ token })
+    expect(reused.status).toBe(400)
+  })
+
+  it('批量赋权在单事务内完成，失败回滚（含不存在节点）', async () => {
+    const liId = (await db.query<{ id: string }>('SELECT id FROM users WHERE username=?', ['manager_li']))[0].id
+    const res = await request(app).post('/api/org/tree/assign')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ nodeId: 'not-exist-node', items: [{
+        userId: liId, primary: true, role: '店长', dataScope: 'store', scopeNames: [], permissionCodes: ['store.view'],
+      }] })
+    expect(res.status).toBe(400)
+    expect(res.body.message).toContain('节点不存在')
+  })
+
+  it('角色与权限（含预设）均可删除，且删除后不再自动恢复', async () => {
+    // 重置种子标记后重新触发预设写入，保证测试可重复运行
+    const tenant = (await db.query<{ tenant_id: string }>('SELECT tenant_id FROM users WHERE username=?', ['admin']))[0].tenant_id
+    await db.execute('DELETE FROM org_seed_state WHERE tenant_id=? AND kind IN (?,?)', [tenant, 'roles', 'points'])
+    const overview = await request(app).get('/api/org/overview').set('Authorization', `Bearer ${adminToken}`)
+    const presetRole = overview.body.data.roleConfigs.find((r: { isPreset: boolean }) => r.isPreset)
+    const presetPoint = overview.body.data.permissionPoints.find((p: { isPreset?: boolean }) => p.isPreset)
+    expect(presetRole).toBeTruthy()
+    expect(presetPoint).toBeTruthy()
+    const delRole = await request(app).delete(`/api/org/config/roles/${presetRole.id}`).set('Authorization', `Bearer ${adminToken}`)
+    expect(delRole.status).toBe(200)
+    const delPoint = await request(app).delete(`/api/org/config/points/${presetPoint.id}`).set('Authorization', `Bearer ${adminToken}`)
+    expect(delPoint.status).toBe(200)
+    const after = await request(app).get('/api/org/overview').set('Authorization', `Bearer ${adminToken}`)
+    expect(after.body.data.roleConfigs.some((r: { id: string }) => r.id === presetRole.id)).toBe(false)
+    expect(after.body.data.permissionPoints.some((p: { id: string }) => p.id === presetPoint.id)).toBe(false)
+  })
+
+  it('地区首次加载带热门城市预设大区', async () => {
+    const res = await request(app).get('/api/org/regions').set('Authorization', `Bearer ${adminToken}`)
+    expect(res.status).toBe(200)
+    expect(res.body.data.length).toBeGreaterThanOrEqual(5)
+    expect(res.body.data.some((r: { name: string }) => r.name === '华东')).toBe(true)
+    const east = res.body.data.find((r: { name: string }) => r.name === '华东')
+    expect(east.cities).toContain('上海')
+    expect(east.cities).toContain('杭州')
+  })
+
+  it('自定义大区增删改与城市归类', async () => {
+    const name = `测试大区-${Date.now()}`
+    const created = await request(app).post('/api/org/regions')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name, description: '集成测试大区', cities: ['杭州市', '宁波市'] })
+    expect(created.status).toBe(200)
+    expect(created.body.data.cities).toContain('杭州市')
+    const id = created.body.data.id as string
+    const updated = await request(app).post(`/api/org/regions/${id}/cities`)
+      .set('Authorization', `Bearer ${adminToken}`).send({ cities: ['深圳市'] })
+    expect(updated.body.data.cities).toEqual(['深圳市'])
+    const removed = await request(app).delete(`/api/org/regions/${id}`).set('Authorization', `Bearer ${adminToken}`)
+    expect(removed.status).toBe(200)
+  })
+
+  it('点击人员汇总其角色、权限与管辖范围', async () => {
+    const liId = (await db.query<{ id: string }>('SELECT id FROM users WHERE username=?', ['manager_li']))[0].id
+    const res = await request(app).get(`/api/org/tree/person/${liId}`).set('Authorization', `Bearer ${adminToken}`)
+    expect(res.status).toBe(200)
+    expect(res.body.data.userId).toBe(liId)
+    expect(Array.isArray(res.body.data.nodes)).toBe(true)
+    expect(res.body.data.nodes.length).toBeGreaterThan(0)
+  })
+
+  it('无编辑权限者不能改动组织树，管理者可增删改部门', async () => {
+    const storeToken = await tokenFor('user')
+    const denied = await request(app).post('/api/org/tree/node')
+      .set('Authorization', `Bearer ${storeToken}`)
+      .send({ kind: 'store', name: '越权节点' })
+    expect(denied.status).toBe(403)
+    const allowed = await request(app).post('/api/org/tree/node')
+      .set('Authorization', `Bearer ${cityToken}`)
+      .send({ kind: 'department', name: '测试编辑部门' })
+    expect(allowed.status).toBe(200)
+    await request(app).delete(`/api/org/tree/node/${allowed.body.data.id}`).set('Authorization', `Bearer ${cityToken}`)
+  })
+
+  it('组织权限操作写入 Agent 事件记忆', async () => {
+    const events = await db.query<{ event_type: string }>(
+      "SELECT event_type FROM agent_events WHERE tenant_id=? AND event_type LIKE 'org.%' ORDER BY occurred_at DESC LIMIT 10",
+      [(await db.query<{ tenant_id: string }>('SELECT tenant_id FROM users WHERE username=?', ['admin']))[0].tenant_id],
+    )
+    expect(events.length).toBeGreaterThan(0)
+    expect(events.some((e) => e.event_type === 'org.assignee.set' || e.event_type === 'org.node.create')).toBe(true)
+  })
+
+  it('Agent 组织习惯建议返回组织树概览与层级提醒', async () => {
+    const res = await request(app).post('/api/agent/message')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ message: '帮我看看组织架构和权限分配习惯' })
+    expect(res.status).toBe(200)
+    expect(res.body.data.answer).toContain('组织树')
+    expect(res.body.data.answer).toContain('真小于上级')
+  })
+})
+
+describe('组织接口与 Agent 写操作的角色越权防护', () => {
+  let adminToken = ''
+  let cityToken = ''
+  let storeToken = ''
+
+  beforeAll(async () => {
+    adminToken = await tokenFor('admin')
+    cityToken = await tokenFor('city_zhang')
+    storeToken = await tokenFor('user')
+  })
+
+  it('店长不能读取组织总览/组织树/导出，管理者可以', async () => {
+    for (const path of ['/api/org/overview', '/api/org/tree', '/api/org/export']) {
+      const denied = await request(app).get(path).set('Authorization', `Bearer ${storeToken}`)
+      expect(denied.status, `${path} 应拒绝店长`).toBe(403)
+    }
+    const allowed = await request(app).get('/api/org/overview').set('Authorization', `Bearer ${cityToken}`)
+    expect(allowed.status).toBe(200)
+  })
+
+  it('城市经理不能操作管理员级连接器配置', async () => {
+    for (const [method, path] of [['post', '/api/org/connectors/reset'], ['get', '/api/org/connectors']] as const) {
+      const denied = await request(app)[method](path).set('Authorization', `Bearer ${cityToken}`)
+      expect(denied.status, `${path} 应拒绝城市经理`).toBe(403)
+    }
+    const allowed = await request(app).get('/api/org/connectors').set('Authorization', `Bearer ${adminToken}`)
+    expect(allowed.status).toBe(200)
+  })
+
+  it('未登录访问组织接口返回 401', async () => {
+    const res = await request(app).get('/api/org/overview')
+    expect(res.status).toBe(401)
+  })
+
+  it('店长不能通过 REST 接口推进任务，管理者可以', async () => {
+    const tasks = await db.query<{ id: string }>('SELECT id FROM tasks LIMIT 1')
+    if (!tasks.length) return
+    const denied = await request(app).patch(`/api/tasks/${tasks[0].id}/advance`)
+      .set('Authorization', `Bearer ${storeToken}`).send({})
+    expect(denied.status).toBe(403)
+    const allowed = await request(app).patch(`/api/tasks/${tasks[0].id}/advance`)
+      .set('Authorization', `Bearer ${adminToken}`).send({})
+    expect(allowed.status).toBe(200)
   })
 })

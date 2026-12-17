@@ -82,7 +82,15 @@ agentRouter.get('/plans/:id/stream', async (req, res: Response) => {
   }
   progressEmitter.on(event, listener)
   replayProgress(req.params.id, listener)
-  req.on('close', () => progressEmitter.off(event, listener))
+  let closed = false
+  const cleanup = () => {
+    if (closed) return
+    closed = true
+    progressEmitter.off(event, listener)
+  }
+  // SSE 长连接以响应流关闭为准；req 的 close 在请求体读完即触发，会提前解绑导致丢事件。
+  res.on('close', cleanup)
+  res.on('error', cleanup)
 })
 
 agentRouter.get('/memories', async (req, res) => {

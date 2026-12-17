@@ -10,7 +10,7 @@ import { audit } from '../modules/audit/auditService'
 export const adminRouter = Router()
 adminRouter.use(authMiddleware, requireRole('系统管理员'))
 
-const roles = ['店长', '城市经理', '供应链计划', '仓库主管', '系统管理员'] as const
+const roles = ['系统管理员', '总部供应链/采购', '城市经理', '店长', '门店收货员', '仓库人员', '物流人员', '供应链计划', '仓库主管'] as const
 
 interface UserRow {
   id: string; username: string | null; name: string; role: string; scope: string; amount_permission: number
@@ -65,7 +65,7 @@ adminRouter.patch('/users/:id/permissions', async (req, res) => {
   const locations = await db.query<{ id: string; name: string }>(
     'SELECT id,name FROM locations WHERE tenant_id=?', [req.user!.tenantId],
   )
-  const privileged = parsed.data.role === '系统管理员' || parsed.data.role === '供应链计划'
+  const privileged = ['系统管理员', '供应链计划', '总部供应链/采购'].includes(parsed.data.role)
   const scopeMatched = privileged
     ? /全租户|全市/.test(parsed.data.scope)
     : locations.some((location) => parsed.data.scope.includes(location.name) || parsed.data.scope.includes(location.id))
@@ -74,7 +74,7 @@ adminRouter.patch('/users/:id/permissions', async (req, res) => {
   }
 
   const amountPermission = privileged || parsed.data.amountPermission
-  await db.execute('UPDATE users SET role=?,scope=?,amount_permission=? WHERE id=? AND tenant_id=?',
+  await db.execute('UPDATE users SET role=?,scope=?,amount_permission=?,token_version=token_version+1 WHERE id=? AND tenant_id=?',
     [parsed.data.role, parsed.data.scope, amountPermission ? 1 : 0, req.params.id, req.user!.tenantId])
   await audit(req.user!, 'user.authorize', `${req.params.id}/${parsed.data.role}/${parsed.data.scope}`)
 

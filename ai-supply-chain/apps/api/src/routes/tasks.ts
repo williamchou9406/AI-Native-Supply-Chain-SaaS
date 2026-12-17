@@ -48,8 +48,11 @@ tasksRouter.patch('/:id/advance', requireRole('仓库主管', '城市经理', '�
 
   const flow = ['pending', 'approved', 'executing', 'done']
   const current = String(rows[0].status)
-  const next = flow[Math.min(flow.indexOf(current) + 1, flow.length - 1)]
-  if (current === next) { ok(res, { status: next }); return }
+  const index = flow.indexOf(current)
+  // 非法/未来状态直接拒绝，不再静默回退到 pending；done 为终态，按幂等返回。
+  if (index < 0) { fail(res, 409, '任务状态异常，请刷新后重试'); return }
+  if (index === flow.length - 1) { ok(res, { status: current }); return }
+  const next = flow[index + 1]
 
   const receipts = JSON.parse(rows[0].receipt_refs as string) as string[]
   if (next === 'executing') receipts.push(`SO-${String(Date.now()).slice(-4)}`)

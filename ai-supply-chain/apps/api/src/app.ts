@@ -19,6 +19,8 @@ import { reportsRouter } from './routes/reports'
 import { adminRouter } from './routes/admin'
 import { catalogRouter } from './routes/catalog'
 import { playbookRouter } from './routes/playbook'
+import { organizationRouter } from './routes/organization'
+import { orgHierarchyRouter } from './routes/orgHierarchy'
 
 export function createApp() {
   const app = express()
@@ -44,6 +46,8 @@ export function createApp() {
   app.use('/api/admin', adminRouter)
   app.use('/api/catalog', catalogRouter)
   app.use('/api/playbook', playbookRouter)
+  app.use('/api/org', organizationRouter)
+  app.use('/api/org', orgHierarchyRouter)
 
   app.use(notFound)
   app.use(errorHandler)

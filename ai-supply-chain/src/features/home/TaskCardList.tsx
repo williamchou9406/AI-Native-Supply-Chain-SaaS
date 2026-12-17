@@ -30,6 +30,8 @@ export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
 
   const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>, card: AgentTaskCard) => {
     if (event.key !== 'Enter' && event.key !== ' ') return
+    // 焦点在卡片内嵌按钮上时交给按钮自身处理，避免拦截其 Enter/Space。
+    if (event.target !== event.currentTarget) return
     event.preventDefault()
     handleCardClick(card)
   }

@@ -34,7 +34,7 @@ interface UIState {
   setScreen: (s: ScreenId) => void
   toggleDock: () => void
   login: (user: CurrentUser) => void
-  logout: () => void
+  logout: () => Promise<void>
   restoreSession: () => Promise<void>
 }
 
@@ -89,8 +89,9 @@ export const useUIStore = create<UIState>((set, get) => ({
     safeSet(SCREEN_KEY, target)
     set({ currentUser: user, screen: target, hydrated: true })
   },
-  logout: () => {
-    void logoutRequest().catch(() => undefined)
+  logout: async () => {
+    // 先带 token 请求服务端撤销 jti，再清本地凭证；否则无 Authorization 的请求会被 401，令牌无法撤销。
+    try { await logoutRequest() } catch { /* 网络失败时仍清理本地会话 */ }
     clearToken()
     safeRemove(USER_KEY)
     safeRemove(SCREEN_KEY)

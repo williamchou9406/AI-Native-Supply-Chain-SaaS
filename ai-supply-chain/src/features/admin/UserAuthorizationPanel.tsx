@@ -3,8 +3,9 @@ import { ShieldCheck } from 'lucide-react'
 import { getAdminUsers, updateUserPermissions, type AdminUser } from '../../api/client'
 import { useCatalog } from '../../api/useCatalog'
 import { useUIStore } from '../../store/ui'
+import { USER_ROLE_OPTIONS } from '../organization/roleOptions'
 
-const roles = ['店长', '城市经理', '供应链计划', '仓库主管', '系统管理员']
+const roles = USER_ROLE_OPTIONS
 
 export default function UserAuthorizationPanel() {
   const currentUser = useUIStore((s) => s.currentUser)
@@ -43,7 +44,7 @@ export default function UserAuthorizationPanel() {
       <div className="card" style={{ marginTop: 16 }}>
         <h3><span className="tag ren-bg"><ShieldCheck size={13} aria-hidden="true" /></span>权限授权</h3>
         <p className="muted" style={{ fontSize: 12, lineHeight: 1.7 }}>
-          当前账号未获得管理授权。角色、数据范围与金额权限由系统管理员在「系统设置 → 权限授权」中授予；授权后重新登录即可生效。
+          当前账号未获得管理授权。角色、数据范围与金额权限由系统管理员在「组织架构 → 用户授权」中授予；授权后重新登录即可生效。
         </p>
       </div>
     )

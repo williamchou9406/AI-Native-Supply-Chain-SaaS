@@ -4,6 +4,8 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
 
 export function useDialogA11y(active: boolean, onClose?: () => void) {
   const ref = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
     if (!active || !ref.current) return
@@ -13,7 +15,7 @@ export function useDialogA11y(active: boolean, onClose?: () => void) {
 
     focusable()[0]?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && onClose) { onClose(); return }
+      if (event.key === 'Escape' && onCloseRef.current) { onCloseRef.current(); return }
       if (event.key !== 'Tab') return
       const items = focusable()
       if (!items.length) return
@@ -32,7 +34,7 @@ export function useDialogA11y(active: boolean, onClose?: () => void) {
       document.removeEventListener('keydown', onKeyDown)
       previous?.focus()
     }
-  }, [active, onClose])
+  }, [active])
 
   return ref
 }
