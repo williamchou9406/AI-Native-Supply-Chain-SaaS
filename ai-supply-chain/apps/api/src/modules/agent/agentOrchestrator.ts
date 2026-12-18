@@ -5,7 +5,6 @@ import { buildBriefing, buildFullScan } from '../analytics/reportService'
 import { getFinanceSummary } from '../analytics/financeAnalytics'
 import { listIssues, getIssue, listSolutions, confirmIssue } from '../domain/issueService'
 import { advanceTask, listTasks } from '../domain/taskService'
-import { manualIngest } from '../domain/ingestService'
 import { createConfirmation, consumeConfirmation, peekConfirmation, releaseConfirmation } from './confirmationService'
 import type { ConfirmationChecklistItem, ConfirmationPayload } from './confirmationService'
 import { recordEvent } from '../memory/behaviorEventService'
@@ -943,18 +942,6 @@ async function scopeAllowsConfirmation(ctx: AgentContext, scope: Awaited<ReturnT
     const issue = rows.length ? await getIssue(ctx.tenantId, String(rows[0].issue_id)) : null
     return !!issue && withinScope(scope, issue.location_id)
   }
-  if (action === 'manual_ingest') {
-    const values = (data.values || {}) as Record<string, unknown>
-    const location = values.locationCode ?? values.location ?? values.storeCode ?? values.store ?? ''
-    if (!String(location).trim()) {
-      // F0 位置档案 / F1 商品主数据 / F4 在途单不携带场地引用，由统一录入管线做字段校验。
-      const type = String(data.type || '')
-      return ['location', 'location_profile', 'product', 'product_master', 'inbound', 'shipping_receiving'].includes(type)
-    }
-    const rows = await db.query('SELECT id FROM locations WHERE tenant_id=? AND (id=? OR name=? OR lower(code)=lower(?))',
-      [ctx.tenantId, String(location), String(location), String(location)])
-    return rows.length > 0 && withinScope(scope, String(rows[0].id))
-  }
   if (action === 'authorize_plan') {
     const plan = data.plan as PlanView | undefined
     if (!plan?.planId) return false
@@ -1102,18 +1089,6 @@ export async function handleConfirm(
     const result = await advanceTask(ctx, String(payload.data.taskId))
     const statusLabel: Record<string, string> = { approved: '待审批', executing: '执行中', done: '已完成' }
     res.answer = result.ok ? `任务已推进到${statusLabel[String(result.status)] || '下一阶段'}。` : `${result.code}：${result.message}`
-  } else if (payload.action === 'manual_ingest') {
-    const values = payload.data.values as Record<string, unknown>
-    const location = values.locationCode ?? values.location ?? values.storeCode ?? values.store ?? ''
-    if (String(location).trim() && !scope.allLocations) {
-      const rows = await db.query<{ id: string }>('SELECT id FROM locations WHERE tenant_id=? AND (id=? OR name=? OR lower(code)=lower(?))',
-        [ctx.tenantId, String(location), String(location), String(location)])
-      if (!rows.length || !withinScope(scope, String(rows[0].id))) {
-        return failAfterConsume('授权失败：录入地点超出当前数据权限范围。')
-      }
-    }
-    const result = await manualIngest(ctx, String(payload.data.type), values)
-    res.answer = result.ok ? `录入完成，批次 ${result.batchId}。` : `${result.code}：${result.message}`
   } else if (payload.action === 'authorize_plan') {
     const activePlan = plan as PlanView
     const execution = (payload.data.execution || { kind: 'generic', title: activePlan.scenario }) as { kind: string; title: string }

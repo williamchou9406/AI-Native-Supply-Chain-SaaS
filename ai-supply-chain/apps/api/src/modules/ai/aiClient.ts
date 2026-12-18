@@ -28,7 +28,7 @@ export async function askAi(ctx: AiContext): Promise<AiAnswer> {
     source: '已授权数据 + 规则基线 v2.3',
     occurredAt: new Date().toISOString(),
     ruleVersion: 'v2.3',
-    assumptions: ['首批数据来自人工录入或电子表格导入', '数值由确定性计算服务产出', '智能助理只解释与起草，不自动执行'],
+    assumptions: ['首批数据由系统自动生成，后续通过第三方系统对接同步', '数值由确定性计算服务产出', '智能助理只解释与起草，不自动执行'],
     synthetic: config.aiMode === 'mock',
   }
 

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useUIStore } from '../store/ui'
 import type { ScreenId } from '../types'
+import { usePortalBranding } from '../features/settings/usePortalBranding'
 
 const screens: { id: ScreenId; label: string }[] = [
   { id: 'home', label: '首页' },
@@ -22,6 +23,7 @@ export default function TopBar() {
   const setPalette = useUIStore((s) => s.setPalette)
   const currentUser = useUIStore((s) => s.currentUser)
   const logout = useUIStore((s) => s.logout)
+  const branding = usePortalBranding()
 
   const go = (id: ScreenId) => {
     setScreen(id)
@@ -31,8 +33,14 @@ export default function TopBar() {
   return (
     <header className="topbar">
       <div className="brand">
-        <span className="dot" />
-        <span>原生智能供应链 <small>智能管理系统</small></span>
+        {branding.logoImage ? (
+          <img className="brand-logo-img" src={branding.logoImage} alt="" />
+        ) : branding.logoMark ? (
+          <span className="brand-mark" style={{ background: branding.brandColor || 'var(--accent)' }}>{branding.logoMark}</span>
+        ) : (
+          <span className="dot" />
+        )}
+        <span>{branding.brandName} <small>智能管理系统</small></span>
       </div>
       <button
         type="button"

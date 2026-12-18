@@ -625,7 +625,7 @@ export async function buildPlanningOverview(
   })
 
   return {
-    source: '权限内标准对象数据（开发阶段模拟数据 + 电子表格导入导出）',
+    source: '权限内标准对象数据（系统初始数据 + 第三方系统对接同步）',
     synthetic: true,
     asOf: new Date().toISOString(),
     date,

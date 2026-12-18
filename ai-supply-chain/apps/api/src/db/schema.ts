@@ -334,4 +334,20 @@ export const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_mapping_versions_connector ON mapping_versions(connector_id, object_type)`,
   `CREATE INDEX IF NOT EXISTS idx_sync_runs_connector ON connector_sync_runs(connector_id, started_at)`,
   `CREATE INDEX IF NOT EXISTS idx_recheck_snapshots_tenant ON recheck_snapshots(tenant_id, created_at)`,
+
+  // ---- 系统设置：品牌与专属门户、连接器接口文档 ----
+  `CREATE TABLE IF NOT EXISTS tenant_portals (
+    tenant_id TEXT PRIMARY KEY, brand_name TEXT NOT NULL DEFAULT '', module_title TEXT NOT NULL DEFAULT '品牌与专属门户',
+    logo_mark TEXT NOT NULL DEFAULT '', logo_image TEXT NOT NULL DEFAULT '', brand_color TEXT NOT NULL DEFAULT '#6A5BD8',
+    brand_palette TEXT NOT NULL DEFAULT 'classic', custom_palette TEXT NOT NULL DEFAULT '[]', custom_style TEXT NOT NULL DEFAULT '{}',
+    tagline TEXT NOT NULL DEFAULT '', login_style TEXT NOT NULL DEFAULT 'classic',
+    portal_domain TEXT NOT NULL DEFAULT '', portal_slug TEXT NOT NULL DEFAULT 'default',
+    oss_entry_url TEXT NOT NULL DEFAULT '', allowed_origins TEXT NOT NULL DEFAULT '[]',
+    updated_by TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS connector_docs (
+    connector_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+    source_name TEXT NOT NULL DEFAULT '', raw_text TEXT NOT NULL DEFAULT '',
+    parsed_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL
+  )`,
 ]

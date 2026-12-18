@@ -3,13 +3,13 @@ export function sourceLabel(source: string | null | undefined): string {
   const value = String(source || '').trim()
   const map: Record<string, string> = {
     '权限内数据库': '系统数据',
-    '模拟数据': '模拟数据',
-    simulated: '模拟数据',
-    manual_form: '人工录入',
-    manual: '人工录入',
-    excel: '电子表格导入',
-    import: '电子表格导入',
-    connector: '连接器同步',
+    '模拟数据': '系统生成数据',
+    simulated: '系统生成数据',
+    manual_form: '系统数据',
+    manual: '系统数据',
+    excel: '系统数据',
+    import: '系统数据',
+    connector: '第三方系统同步',
     api: '接口同步',
     seed: '系统初始化',
   }

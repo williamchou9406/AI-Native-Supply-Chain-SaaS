@@ -871,9 +871,12 @@ export async function ingestExcel(
 
 /** 连接器映射后的标准对象入库：与表单/Excel 同一管线，来源标记为 CONNECTOR。 */
 export async function ingestConnectorRow(
-  user: AuthUser, type: IngestFormType, values: Record<string, unknown>, options: { synthetic?: boolean } = {},
+  user: AuthUser, type: IngestFormType, values: Record<string, unknown>, options: { synthetic?: boolean; overwrite?: boolean } = {},
 ): Promise<IngestResult> {
-  return ingestRows({ user, type, source: 'connector', rows: [{ values, sheetRow: 1 }], synthetic: options.synthetic })
+  return ingestRows({
+    user, type, source: 'connector', rows: [{ values, sheetRow: 1 }],
+    synthetic: options.synthetic, overwrite: options.overwrite,
+  })
 }
 
 interface ReceiptExceptionRow {

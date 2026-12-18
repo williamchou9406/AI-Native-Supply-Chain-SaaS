@@ -6,7 +6,12 @@ import { audit } from '../modules/audit/auditService'
 import { ensureDefaultMappings, listMappings, replaceMappings, saveMappingVersion, rollbackMappingVersion, upsertBinding, deleteBinding } from '../modules/connectors/mappingService'
 import { listConnectorSyncRuns, listRawRecords, runConnectorSync } from '../modules/connectors/syncService'
 import { getAdapter, type ConnectorRecord } from '../modules/connectors/profiles'
-import { normalizeFormType } from '../modules/ingest/schemas'
+import { FORM_SCHEMAS, INGEST_FORM_TYPES, normalizeFormType } from '../modules/ingest/schemas'
+import {
+  buildAssistPlan, buildDocFromVendor, externalFieldsFromDoc,
+  getConnectorDoc, parseApiDocument, saveConnectorDoc, type DraftMapping, type ExternalField, type ParsedApiDoc,
+} from '../modules/connectors/assistService'
+import { agentVerifyConnector, verifyConnector } from '../modules/connectors/verifyService'
 
 export const connectorsRouter = Router()
 connectorsRouter.use(authMiddleware, requireRole('系统管理员'))
@@ -30,6 +35,37 @@ async function loadConnector(tenantId: string, id: string): Promise<ConnectorRec
   const rows = await db.query<ConnectorRecord>('SELECT * FROM connectors WHERE id=? AND tenant_id=?', [id, tenantId])
   return rows.length ? rows[0] : null
 }
+
+/** 本系统标准对象与字段元数据：供可视化低代码对接窗口左侧列使用。 */
+connectorsRouter.get('/meta', async (_req, res) => {
+  ok(res, {
+    objectTypes: INGEST_FORM_TYPES.map((type) => ({
+      type, label: FORM_SCHEMAS[type].label, sheetName: FORM_SCHEMAS[type].sheetName,
+      fields: FORM_SCHEMAS[type].fields.map((field) => ({
+        key: field.key, label: field.label, type: field.type, required: field.required,
+        enumValues: field.enumValues || [],
+      })),
+    })),
+    transforms: [
+      { value: 'direct', label: '直接映射' }, { value: 'number', label: '转为数字' },
+      { value: 'date', label: '日期格式化' }, { value: 'constant', label: '固定值' },
+    ],
+    protocols: [
+      { value: 'mcp', label: '模型上下文协议（MCP）' }, { value: 'api', label: '标准接口（API）' },
+      { value: 'sdk', label: '开发包（SDK）' }, { value: 'webhook', label: '回调通知' }, { value: 'file', label: '批量文件' },
+    ],
+  })
+})
+
+/** 解析粘贴/上传的第三方接口文档，转换为非技术用户可读的字段名称。 */
+connectorsRouter.post('/assist/parse-doc', async (req, res) => {
+  const body = (req.body || {}) as { text?: string; title?: string; sourceName?: string; objectType?: string }
+  try {
+    ok(res, parseApiDocument(body))
+  } catch (error) {
+    fail(res, 400, error instanceof Error ? error.message : '接口文档识别失败')
+  }
+})
 
 connectorsRouter.get('/', async (req, res) => {
   const rows = await db.query<ConnectorRecord & Record<string, unknown>>(
@@ -181,6 +217,71 @@ connectorsRouter.get('/:id/adapter', async (req, res) => {
   ok(res, { vendor: adapter.vendor, protocol: adapter.protocol, domain: connector.domain })
 })
 
+connectorsRouter.get('/:id/doc', async (req, res) => {
+  const connector = await loadConnector(req.user!.tenantId, req.params.id)
+  if (!connector) { fail(res, 404, '连接器不存在'); return }
+  const saved = await getConnectorDoc(req.user!.tenantId, connector.id)
+  if (saved) { ok(res, { saved: true, doc: saved }); return }
+  const fallback = buildDocFromVendor(connector.vendor)
+  ok(res, { saved: false, doc: fallback })
+})
+
+connectorsRouter.put('/:id/doc', async (req, res) => {
+  const connector = await loadConnector(req.user!.tenantId, req.params.id)
+  if (!connector) { fail(res, 404, '连接器不存在'); return }
+  const body = (req.body || {}) as Partial<ParsedApiDoc> & { sourceName?: string }
+  if (!Array.isArray(body.fields) || !body.fields.length) { fail(res, 400, '请先识别接口文档字段后再保存'); return }
+  const fields: ExternalField[] = body.fields
+    .filter((field) => field && typeof field.rawName === 'string' && field.rawName.trim())
+    .map((field) => ({
+      rawName: String(field.rawName).trim().slice(0, 80),
+      label: String(field.label || field.rawName).trim().slice(0, 60),
+      description: String(field.description || '').slice(0, 200),
+      type: String(field.type || 'string').slice(0, 20),
+      required: Boolean(field.required),
+      example: String(field.example ?? '').slice(0, 80),
+      objectType: normalizeFormType(field.objectType) || undefined,
+    }))
+  if (!fields.length) { fail(res, 400, '接口文档字段为空'); return }
+  const doc: ParsedApiDoc = {
+    title: String(body.title || '第三方接口文档').slice(0, 80),
+    version: String(body.version || 'v1').slice(0, 20),
+    endpoints: Array.isArray(body.endpoints) ? body.endpoints.map(String).slice(0, 30) : [],
+    fields,
+    suggestedObjectType: normalizeFormType(body.suggestedObjectType) || 'inventory',
+    notes: Array.isArray(body.notes) ? body.notes.map(String).slice(0, 20) : [],
+    redactedText: String(body.redactedText || '').slice(0, 20000),
+  }
+  ok(res, await saveConnectorDoc(req.user!.tenantId, connector.id, doc, String(body.sourceName || '')))
+})
+
+connectorsRouter.post('/:id/assist/plan', async (req, res) => {
+  const connector = await loadConnector(req.user!.tenantId, req.params.id)
+  if (!connector) { fail(res, 404, '连接器不存在'); return }
+  const body = (req.body || {}) as { objectType?: string; draftMappings?: DraftMapping[]; externalFields?: ExternalField[] }
+  const objectType = normalizeFormType(body.objectType)
+  if (!objectType) { fail(res, 400, '未知标准对象类型'); return }
+  const saved = await getConnectorDoc(req.user!.tenantId, connector.id)
+  const doc = saved || buildDocFromVendor(connector.vendor)
+  const externalFields = Array.isArray(body.externalFields) && body.externalFields.length
+    ? body.externalFields
+    : externalFieldsFromDoc(doc, objectType)
+  const plan = buildAssistPlan(connector, objectType, Array.isArray(body.draftMappings) ? body.draftMappings : [], externalFields)
+  ok(res, { connectorId: connector.id, objectType, ...plan })
+})
+
+connectorsRouter.post('/:id/verify', async (req, res) => {
+  const result = await verifyConnector(req.user!.tenantId, String(req.params.id))
+  if (!result) { fail(res, 404, '连接器不存在'); return }
+  ok(res, result)
+})
+
+connectorsRouter.post('/:id/verify/agent', async (req, res) => {
+  const result = await agentVerifyConnector(req.user!, String(req.params.id))
+  if (!result) { fail(res, 404, '连接器不存在'); return }
+  ok(res, result)
+})
+
 connectorsRouter.delete('/:id', async (req, res) => {
   const connector = await loadConnector(req.user!.tenantId, req.params.id)
   if (!connector) { fail(res, 404, '连接器不存在'); return }
@@ -188,6 +289,7 @@ connectorsRouter.delete('/:id', async (req, res) => {
     for (const table of ['raw_records', 'field_mappings', 'value_mappings', 'external_id_bindings', 'mapping_versions', 'connector_sync_runs']) {
       await tx.execute(`DELETE FROM ${table} WHERE tenant_id=? AND connector_id=?`, [req.user!.tenantId, connector.id])
     }
+    await tx.execute('DELETE FROM connector_docs WHERE connector_id=? AND tenant_id=?', [connector.id, req.user!.tenantId])
     await tx.execute('DELETE FROM connectors WHERE id=? AND tenant_id=?', [connector.id, req.user!.tenantId])
   })
   await audit(req.user!, 'connector.delete', connector.id)

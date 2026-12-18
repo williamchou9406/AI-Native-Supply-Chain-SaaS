@@ -128,6 +128,11 @@ const MIGRATIONS: string[] = [
   "UPDATE skus SET storage_unit=COALESCE(NULLIF(unit,''),'件') WHERE storage_unit IS NULL OR storage_unit=''",
   "UPDATE skus SET sales_unit=COALESCE(NULLIF(unit,''),'件') WHERE sales_unit IS NULL OR sales_unit=''",
   "UPDATE skus SET conversion='1 ' || COALESCE(NULLIF(purchase_unit,''),'件') || '=1 ' || COALESCE(NULLIF(sales_unit,''),'件') WHERE conversion IS NULL OR conversion=''",
+  // 品牌门户：页面调色板
+  "ALTER TABLE tenant_portals ADD COLUMN brand_palette TEXT NOT NULL DEFAULT 'classic'",
+  // 品牌门户：自定义调色板与自定义页面风格
+  "ALTER TABLE tenant_portals ADD COLUMN custom_palette TEXT NOT NULL DEFAULT '[]'",
+  "ALTER TABLE tenant_portals ADD COLUMN custom_style TEXT NOT NULL DEFAULT '{}'",
 ]
 
 function isAlreadyApplied(error: unknown) {

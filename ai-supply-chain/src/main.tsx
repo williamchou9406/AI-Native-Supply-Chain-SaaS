@@ -11,6 +11,7 @@ import './styles/agent.css'
 import './styles/ui.css'
 import './styles/content-layout.css'
 import './styles/redesign.css'
+import './styles/settings-v2.css'
 import App from './App.tsx'
 import ErrorBoundary from './components/ErrorBoundary'
 

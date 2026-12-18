@@ -32,6 +32,7 @@ function systemActor(connector: ConnectorRecord): AuthUser {
 }
 
 async function processRawRecord(connector: ConnectorRecord, rawId: string): Promise<{ status: string; error: string; batchId: string }> {
+  // 第三方系统是业务数据唯一来源：同一业务键的修正值允许更新标准对象，并由管线递增版本与记录批次。
   const rows = await db.query<{ id: string; object_type: string; payload: string; status: string }>(
     'SELECT id,object_type,payload,status FROM raw_records WHERE id=? AND tenant_id=?', [rawId, connector.tenant_id],
   )
@@ -47,7 +48,9 @@ async function processRawRecord(connector: ConnectorRecord, rawId: string): Prom
       await db.execute('UPDATE raw_records SET status=?,error=?,processed_at=? WHERE id=?', ['rejected', '未知标准对象类型', now, rawId])
       return { status: 'rejected', error: '未知标准对象类型', batchId: '' }
     }
-    const result = await ingestConnectorRow(systemActor(connector), type, mapped, { synthetic: connector.environment === 'sandbox' })
+    const result = await ingestConnectorRow(systemActor(connector), type, mapped, {
+      synthetic: connector.environment === 'sandbox', overwrite: true,
+    })
     if (result.ok && result.batch && result.batch.status === 'accepted') {
       await db.execute('UPDATE raw_records SET status=?,import_batch_id=?,error=?,processed_at=? WHERE id=?',
         ['processed', result.batch.batchId, '', now, rawId])
@@ -66,7 +69,7 @@ async function processRawRecord(connector: ConnectorRecord, rawId: string): Prom
 
 export async function runConnectorSync(
   connectorId: string, mode: 'incremental' | 'full',
-  options: { actor?: { id: string; tenantId: string; name: string } } = {},
+  options: { actor?: { id: string; tenantId: string; name: string }; retryRejected?: boolean } = {},
 ): Promise<SyncResult> {
   const rows = await db.query<ConnectorRecord>('SELECT * FROM connectors WHERE id=?', [connectorId])
   if (!rows.length) {
@@ -93,9 +96,35 @@ export async function runConnectorSync(
     for (const event of pulled.records) {
       fetched += 1
       const objectType = normalizeFormType(event.objectType) || event.objectType
-      const existing = await db.query('SELECT id FROM raw_records WHERE tenant_id=? AND connector_id=? AND event_id=?',
+      const existing = await db.query<{ id: string; status: string; payload: string; object_type: string }>(
+        'SELECT id,status,payload,object_type FROM raw_records WHERE tenant_id=? AND connector_id=? AND event_id=?',
         [connector.tenant_id, connector.id, event.eventId])
-      if (existing.length) { skipped += 1; continue }
+      const incomingPayload = JSON.stringify(event.payload || {})
+      if (existing.length) {
+        const row = existing[0]
+        const payloadChanged = String(row.payload || '') !== incomingPayload || String(row.object_type || '') !== objectType
+        if (payloadChanged) {
+          // 同一事件编号但载荷变化：更新原始记录并重新处理，避免上游修正值被幂等跳过。
+          await db.execute(
+            "UPDATE raw_records SET payload=?,object_type=?,business_time=?,status='pending',error='',processed_at='' WHERE id=?",
+            [incomingPayload, objectType, event.businessTime || '', row.id],
+          )
+          const reprocessed = await processRawRecord(connector, String(row.id))
+          if (reprocessed.status === 'processed') accepted += 1
+          else rejected += 1
+          continue
+        }
+        if (!options.retryRejected || !['rejected', 'failed'].includes(String(row.status))) {
+          skipped += 1
+          continue
+        }
+        // 验收/重试场景：映射或配置修正后，允许重新处理历史上被拒绝/失败的同一事件。
+        await db.execute("UPDATE raw_records SET status='pending',error='' WHERE id=?", [row.id])
+        const retried = await processRawRecord(connector, String(row.id))
+        if (retried.status === 'processed') accepted += 1
+        else rejected += 1
+        continue
+      }
       const rawId = crypto.randomUUID()
       const receivedAt = new Date().toISOString()
       try {
@@ -103,7 +132,7 @@ export async function runConnectorSync(
           `INSERT INTO raw_records(id,tenant_id,connector_id,source_system,object_type,external_id,event_id,payload,business_time,received_at,environment,synthetic,status)
            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [rawId, connector.tenant_id, connector.id, connector.vendor, objectType, event.externalId || '', event.eventId,
-            JSON.stringify(event.payload || {}), event.businessTime || '', receivedAt, connector.environment,
+            incomingPayload, event.businessTime || '', receivedAt, connector.environment,
             connector.environment === 'sandbox' ? 1 : 0, 'pending'],
         )
       } catch {

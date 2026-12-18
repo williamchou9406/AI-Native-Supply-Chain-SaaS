@@ -43,14 +43,14 @@
 
 - 模型接入暂缓，继续使用 `AI_MODE=mock` 与现有确定性规则/模拟意图路由；权限收口后 Agent 上下文继承同一 `resolveScope`（位置/品类/字段范围）。
 
-### P4 人-场-货：10 业态模拟数据 + 节假日时段依据 + 场景作战计划 + Excel 导入导出
+### P4 人-场-货：10 业态模拟数据 + 节假日时段依据 + 场景作战计划
 
 - **模拟数据**：`apps/api/src/modules/planning/simulationSeed.ts` 幂等初始化 **10 个连锁业态** —— 商超便利 / 餐饮连锁 / 医药健康 / 汽车门店 / 洗衣连锁 / 服饰鞋帽 / 美妆个护 / 3C 数码 / 母婴宠物 / 家居建材；每个业态含 3 个场地（2 门店 + 1 仓）、6 个 SKU、批次效期、18+ 库存快照、14 天销售事实、在途/采购单、收货（含短收待复核）、运单（含延误/温控超限与 24 种商品多商品运单），统一 `source=simulated`、`synthetic=1`。
 - **依据泛化为节假日时段**（不绑定具体节日名称）：`节前备货期 / 节假日高峰 / 节后回归期`（`apps/api/src/modules/planning/context.ts`），风险与需求预测公式综合「实时库存/销售/效期/运单 + 业态业务需求 + 节假日时段系数」；营业窗口仅用于人员排班细化。
 - **确定性规划服务**：`planningService.ts` 输出 `人（排班与峰值人力）/ 场（负载与动线）/ 货（需求预测、缺口、覆盖天数、临期）/ 物流 / 风险预警 / 建议方案（推荐 + 备选，草稿待人工确认）`；继承数据/品类权限。
 - **场景日历与场景概率**：`sceneCalendar.ts` 提供 12 个月 + 常态场景分组、2026–2028 农历节日日期与临近节假日；`GET /api/playbook/calendar`；规划概览根据「场景 × 业态 × 节假日时段」、行业标准参数或用户历史参数（`planning_param_profiles`，`GET/PUT /api/planning/params`）及实时态势计算场景概率与因子。
 - **作战计划**：优先最佳方案 + 备选方案，包含人/场/货当前值、目标、缺口、调配准备与解决步骤，任务清单，置信度/可行度/风险与可编辑关键参数；前端 `planMath.ts` 实时重算并按冒泡排序重排最佳方案，支持保存为我的参数与交由 Agent 执行。
-- **Excel 导入导出（开发阶段替代第三方系统）**：`/api/planning/export` 导出作战计划（时段策略/人/场/货/风险预警/人场货调配/作战计划/任务清单/建议方案）；`/api/export/standard` 按 F0–F5 模板列顺序导出权限内标准数据，可直接回导；前端「预案」页新增 P4 面板与导出按钮，数据录入面板新增标准数据导出按钮。
+- **数据源收敛**：业务数据不再提供人工表单 / 电子表格导入或标准数据导出；首批全量数据由系统自动生成（管理员可在设置页确认后重新生成），后续数据只来自第三方系统对接。
 
 ### 前端体验优化（阶段 0/1 + 批次 A–F + 阶段 4）
 
@@ -149,28 +149,31 @@ React(Vite) ──JWT──> Node(Express) ──> SQLite(本机) / PostgreSQL(�
 |---|---|---|
 | POST | `/api/auth/login` | 登录（返回 JWT） |
 | GET | `/api/auth/me` | 当前用户与权限范围 |
-| POST | `/api/ingest/manual` | 人工表单录入：F0–F5（`location/product/inventory/sales/inbound/receipt`），字段映射+校验+批次回执，支持 `overwrite` 显式覆盖 |
-| POST | `/api/ingest/excel` | Excel 导入（multipart；T0–T5 模板列顺序固定；任一行有错整批 0 行入库，错误行返回行号/字段/原因；重复文件按哈希提示原批次） |
-| GET | `/api/ingest/batches` | 导入批次历史（含来源、映射版本、操作人、真实入库时间、状态） |
-| GET | `/api/ingest/batches/:id` | 批次明细：原始行 → 标准值 → 状态/错误，原始文件哈希 |
-| GET | `/api/ingest/template/:type` | 下载 T0–T5 标准 Excel 模板 |
-| GET | `/api/ingest/exceptions` | F5 收货差异异常（短收/多收/错货/破损，待复核） |
-| POST | `/api/ingest/exceptions/:id/review` | 有权限者复核收货异常（确认/驳回，写审计） |
+| GET | `/api/portal/branding?portal=&from=` | 公开读取租户品牌与专属入口信息（登录前可用） |
+| GET/PUT | `/api/portal/settings` | 管理员读取/保存品牌、模块标题、Logo、页面风格、专属域名/slug 与企业 OSS / 门户跳转配置 |
 | GET/POST | `/api/connectors` | 连接器列表 / 新增沙箱连接器（仅系统管理员） |
+| GET | `/api/connectors/meta` | 标准对象字段元数据、转换方式与接入协议（可视化对接左侧列） |
+| POST | `/api/connectors/assist/parse-doc` | AI 读取并识别接口文档，转换为可读中文名称并脱敏敏感信息 |
+| GET/PUT | `/api/connectors/:id/doc` | 读取/保存连接器接口文档识别结果 |
+| POST | `/api/connectors/:id/assist/plan` | 基于用户最新草稿映射生成 AI 对齐建议（不覆盖用户连线） |
+| POST | `/api/connectors/:id/verify` | 沙箱连接器对接验收（文档 / 映射 / 沙箱同步 / 全量复核），失败返回错误与修复指导 |
+| POST | `/api/connectors/:id/verify/agent` | Agent 自动验收：自动处理无需人确认的步骤，业务差异仍保留人工确认 |
 | GET/PUT | `/api/connectors/:id/mappings` | 查看 / 重定义字段映射与值字典映射 |
-| POST | `/api/connectors/:id/bindings` | 新增内外 ID 绑定（location/sku/inbound/supplier） |
+| POST | `/api/connectors/:id/bindings` | 新增内外 ID 绑定（location/sku/inbound/supplier）；`DELETE /:bindingId` 删除 |
 | POST | `/api/connectors/:id/mapping-versions` | 保存映射版本；`/:versionId/rollback` 回滚 |
 | POST | `/api/connectors/:id/sync` | 触发同步：`mode=incremental`（默认）/ `full` |
 | GET | `/api/connectors/:id/raw` | 原始记录与处理状态（processed/rejected/failed） |
+| GET | `/api/foundation/summary` | 首批全量数据概况（系统自动生成，按租户统计） |
+| POST | `/api/foundation/regenerate` | 管理员显式确认后重新生成首批全量数据（保留账号/权限/门户/连接器配置） |
 | GET | `/api/recheck/diffs` | 全量复核差异（`status=pending` 默认筛选可选） |
 | POST | `/api/recheck/diffs/:id/resolve` | 人工确认/驳回差异（不自动覆盖标准对象） |
 | POST | `/api/recheck/run` | 管理员手动触发全量复核 |
+| GET | `/api/receipt-exceptions?status=` | 收货差异异常列表（短收/多收/错货/破损），按状态筛选 |
+| POST | `/api/receipt-exceptions/:id/review` | 有权限人员确认/驳回收货差异并关单 |
 | GET | `/api/planning/context` | 节假日时段上下文（节前备货期/节假日高峰/节后回归期 + 分时段排班窗口 + 10 业态） |
 | GET | `/api/playbook/calendar?date=&month=` | 12 个月场景日历、当月节假日与临近下一个节假日 |
 | GET | `/api/planning/overview?industry=&phase=&date=&time=&scene=` | P4 人-场-货作战计划：场景概率、人/场/货/物流、风险预警、最佳/备选方案、任务清单（权限内） |
 | GET/PUT | `/api/planning/params?industry=` | 用户历史规划参数读取 / 保存（行业标准参数 + 用户历史参数分层） |
-| GET | `/api/planning/export?industry=&phase=&date=&scene=` | 导出节假日时段作战计划 Excel（时段策略/人/场/货/风险预警/人场货调配/作战计划/任务清单/建议方案） |
-| GET | `/api/export/standard?types=` | 按 F0–F5 模板列顺序导出权限内标准数据（可回导；敏感字段按权限裁剪） |
 | GET | `/api/issues` | 风险预警列表 |
 | GET | `/api/issues/:id` | 预警诊断详情 |
 | GET | `/api/issues/:id/solutions` | 方案比较（数值来自计算服务） |
@@ -188,8 +191,8 @@ React(Vite) ──JWT──> Node(Express) ──> SQLite(本机) / PostgreSQL(�
 ```bash
 npm run build    # tsc -b（前端/后端/E2E）+ 生产构建
 npm run lint     # ESLint
-npm test         # 120 个测试；独立 test.db，自动重新播种，不写 dev.db
-npx playwright install chromium && npx playwright test   # 41 个 E2E；独立端口 API(3101)+前端(5174)+e2e.db，不与开发服务冲突
+npm test         # 130 个测试；独立 test.db，自动重新播种，不写 dev.db
+npx playwright install chromium && npx playwright test   # 48 个 E2E；独立端口 API(3101)+前端(5174)+e2e.db，不与开发服务冲突
 ```
 
 ### 如何验证后端与 API 是否跑通

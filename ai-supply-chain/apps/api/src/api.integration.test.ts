@@ -6,7 +6,7 @@ import { db } from './db'
 import { createApp } from './app'
 import { signToken } from './middleware/auth'
 import { cleanupAuditRecords } from './modules/audit/auditService'
-import { FORM_SCHEMAS } from './modules/ingest/schemas'
+import { ingestManual } from './modules/ingest/pipeline'
 
 const app = createApp()
 
@@ -113,24 +113,6 @@ describe('MVP 核心闭环 API 集成测试', () => {
       .set('Authorization', `Bearer ${storeToken}`)
       .send({ solutionId: crossCase.solutionId, action: 'confirm' })
     expect(res.status).toBe(403)
-  })
-
-  it('人工录入写入标准对象并返回批次回执', async () => {
-    const res = await request(app).post('/api/ingest/manual')
-      .set('Authorization', `Bearer ${token}`)
-      .send({
-        type: 'inventory',
-        values: {
-          snapshotDate: '2026-12-15', locationCode: '杭州龙翔桥店', skuCode: 'SKU-88213', batchCode: 'B-TEST-1215',
-          expiryAt: dateOffset(60), qty: 55, stockStatus: '可售', unit: '件', binLocation: 'A-01',
-        },
-      })
-    expect(res.status).toBe(200)
-    expect(res.body.data.batch.rejected).toBe(0)
-    expect(res.body.data.batch.status).toBe('accepted')
-    expect(res.body.data.batch.sourceType).toBe('manual_form')
-    expect(res.body.data.batch.templateType).toBe('inventory')
-    expect(res.body.data.batch.operatorName).toBeTruthy()
   })
 
   it('AI 对话返回带来源与规则版本的回答', async () => {
@@ -1065,275 +1047,17 @@ function dateOffset(days: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+function binaryParser(res: { on: (event: string, cb: (chunk: Buffer) => void) => void }, cb: (err: null, body: Buffer) => void) {
+  const chunks: Buffer[] = []
+  res.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
+  res.on('end', () => cb(null, Buffer.concat(chunks)))
+}
+
 function workbookBuffer(sheetName: string, rows: unknown[][]): Buffer {
   const workbook = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), sheetName)
   return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer
 }
-
-describe('P1-A 数据底座：F0–F5 统一录入管线', () => {
-  let adminToken = ''
-  let storeToken = ''
-  const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`.toUpperCase()
-  const locCode = `ST-${suffix}`.slice(0, 20)
-  const locName = `测试门店${suffix}`
-  const skuCode = `SKU-${suffix}`.slice(0, 32)
-  const batchCode = `B${suffix}`.slice(0, 40)
-  const docNo = `PO-${suffix}`.slice(0, 40)
-  const receiptNo = `RCV-${suffix}`.slice(0, 40)
-  const today = dateOffset(0)
-  const expiry = dateOffset(60)
-  const produced = dateOffset(-30)
-  const orderedAt = dateOffset(-2)
-  const expectedAt = dateOffset(3)
-
-  beforeAll(async () => {
-    adminToken = await tokenFor('admin')
-    storeToken = await tokenFor('manager_li')
-  })
-
-  it('F0→F5 参考数据链路：标准对象落库、批次回执可追溯、F5 短收生成待复核异常', async () => {
-    const locRes = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'location',
-      values: { code: locCode, name: locName, type: '门店', org: '华东大区', tempZones: '常温,冷藏', area: 5000, status: '启用' },
-    })
-    expect(locRes.status).toBe(200)
-    expect(locRes.body.data.batch.status).toBe('accepted')
-    expect(locRes.body.data.batch.accepted).toBe(1)
-    const locRows = await db.query<{ id: string; type: string; temp_zones: string; org_name: string }>('SELECT * FROM locations WHERE code=?', [locCode])
-    expect(locRows).toHaveLength(1)
-    expect(locRows[0].type).toBe('store')
-    expect(JSON.parse(locRows[0].temp_zones)).toEqual(['常温', '冷藏'])
-    expect(locRows[0].org_name).toBe('华东大区')
-
-    const barcode = String(60_000_000 + (Date.now() % 9_999_999)).slice(0, 8)
-    const skuRes = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'product',
-      values: {
-        skuCode, name: '农夫山泉饮用天然水 550ml', barcode, category: '饮料/包装水', brand: '农夫山泉',
-        purchaseUnit: '箱', storageUnit: '瓶', salesUnit: '瓶', conversion: '1 箱=24 瓶',
-        shelfLifeDays: 730, tempZone: '常温', supplier: '华东食品供应商A',
-      },
-    })
-    expect(skuRes.status).toBe(200)
-    expect(skuRes.body.data.batch.status).toBe('accepted')
-    const skuRows = await db.query<{ id: string; unit: string; barcode: string; conversion: string; shelf_life_days: number }>(
-      'SELECT * FROM skus WHERE code=?', [skuCode])
-    expect(skuRows).toHaveLength(1)
-    expect(skuRows[0].unit).toBe('瓶')
-    expect(skuRows[0].barcode).toBe(barcode)
-    expect(Number(skuRows[0].shelf_life_days)).toBe(730)
-
-    const invRes = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'inventory',
-      values: {
-        snapshotDate: today, locationCode: locCode, skuCode, batchCode, producedAt: produced, expiryAt: expiry,
-        qty: 480, unit: '瓶', stockStatus: '可售', binLocation: 'A-03-02',
-      },
-    })
-    expect(invRes.status).toBe(200)
-    expect(invRes.body.data.batch.status).toBe('accepted')
-    const snapRows = await db.query<{ id: string; quantity: number; available: number; source: string; synthetic: number; stock_status: string; business_date: string; batch_id: string }>(
-      'SELECT * FROM snapshots WHERE location_id=? AND sku_id=? AND business_date=?', [locRows[0].id, skuRows[0].id, today])
-    expect(snapRows).toHaveLength(1)
-    expect(Number(snapRows[0].quantity)).toBe(480)
-    expect(Number(snapRows[0].available)).toBe(480)
-    expect(snapRows[0].source).toBe('manual_form')
-    expect(Number(snapRows[0].synthetic)).toBe(0)
-    expect(snapRows[0].stock_status).toBe('可售')
-    expect(snapRows[0].batch_id).toBeTruthy()
-    const batchRows = await db.query<{ expiry_at: string; produced_at: string }>('SELECT * FROM batches WHERE id=?', [snapRows[0].batch_id])
-    expect(batchRows[0].expiry_at).toBe(expiry)
-    expect(batchRows[0].produced_at).toBe(produced)
-
-    // 幂等：同业务键同内容重复提交不新增快照
-    const invAgain = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'inventory',
-      values: {
-        snapshotDate: today, locationCode: locCode, skuCode, batchCode, producedAt: produced, expiryAt: expiry,
-        qty: 480, unit: '瓶', stockStatus: '可售', binLocation: 'A-03-02',
-      },
-    })
-    expect(invAgain.status).toBe(200)
-    expect(invAgain.body.data.batch.status).toBe('accepted')
-    const snapCount = await db.query('SELECT id FROM snapshots WHERE location_id=? AND sku_id=? AND business_date=?', [locRows[0].id, skuRows[0].id, today])
-    expect(snapCount).toHaveLength(1)
-
-    const salesRes = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'sales',
-      values: { salesDate: today, storeCode: locCode, skuCode, qty: 36, unit: '瓶', amount: 64.8, recordType: '销售' },
-    })
-    expect(salesRes.status).toBe(200)
-    expect(salesRes.body.data.batch.status).toBe('accepted')
-    const salesRows = await db.query<{ quantity: number; amount: number; record_type: string; synthetic: number; unit: string }>(
-      'SELECT * FROM sales_facts WHERE location_id=? AND sku_id=? AND business_date=? AND record_type=?', [locRows[0].id, skuRows[0].id, today, '销售'])
-    expect(salesRows).toHaveLength(1)
-    expect(Number(salesRows[0].quantity)).toBe(36)
-    expect(Number(salesRows[0].amount)).toBeCloseTo(64.8)
-    expect(Number(salesRows[0].synthetic)).toBe(0)
-
-    const inboundRes = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'inbound',
-      values: {
-        docNo, docType: '采购单', supplierOrSource: '华东食品供应商A', skuCode, qty: 240, unit: '瓶',
-        orderedAt, expectedAt, status: '在途',
-      },
-    })
-    expect(inboundRes.status).toBe(200)
-    expect(inboundRes.body.data.batch.status).toBe('accepted')
-    const orderRows = await db.query<{ order_qty: number; status: string; synthetic: number }>('SELECT * FROM inbound_orders WHERE doc_no=?', [docNo])
-    expect(orderRows).toHaveLength(1)
-    expect(Number(orderRows[0].order_qty)).toBe(240)
-    expect(orderRows[0].status).toBe('在途')
-
-    // 同业务键不同内容默认拒绝；显式覆盖后更新为版本 2（保留导入批次）
-    const conflict = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'inbound',
-      values: {
-        docNo, docType: '采购单', supplierOrSource: '华东食品供应商A', skuCode, qty: 250, unit: '瓶',
-        orderedAt, expectedAt, status: '在途',
-      },
-    })
-    expect(conflict.status).toBe(200)
-    expect(conflict.body.data.batch.status).toBe('rejected')
-    expect(conflict.body.data.errors.some((e: { reason: string }) => e.reason.includes('显式选择覆盖'))).toBe(true)
-    const overwriteRes = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'inbound', overwrite: true,
-      values: {
-        docNo, docType: '采购单', supplierOrSource: '华东食品供应商A', skuCode, qty: 250, unit: '瓶',
-        orderedAt, expectedAt, status: '在途',
-      },
-    })
-    expect(overwriteRes.status).toBe(200)
-    expect(overwriteRes.body.data.batch.status).toBe('accepted')
-    const updatedOrder = await db.query<{ order_qty: number; import_batch_id: string }>('SELECT * FROM inbound_orders WHERE doc_no=?', [docNo])
-    expect(Number(updatedOrder[0].order_qty)).toBe(250)
-    expect(updatedOrder[0].import_batch_id).toBe(overwriteRes.body.data.batch.batchId)
-
-    const receiptRes = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'receipt',
-      values: {
-        receiptNo, relatedDocNo: docNo, locationCode: locCode, skuCode, batchCode, expiryAt: expiry,
-        expectedQty: 240, receivedQty: 236, unit: '瓶', diffType: '短收', receivedAt: `${today} 09:30`,
-        receiver: '店员A', status: '待复核',
-      },
-    })
-    expect(receiptRes.status).toBe(200)
-    expect(receiptRes.body.data.batch.status).toBe('accepted')
-    const receiptRows = await db.query<{ id: string; status: string; diff_type: string }>('SELECT * FROM receipt_records WHERE receipt_no=?', [receiptNo])
-    expect(receiptRows).toHaveLength(1)
-    expect(receiptRows[0].diff_type).toBe('短收')
-    expect(receiptRows[0].status).toBe('待复核')
-    const excRows = await db.query<{ id: string; status: string }>('SELECT * FROM receipt_exceptions WHERE receipt_no=?', [receiptNo])
-    expect(excRows).toHaveLength(1)
-    expect(excRows[0].status).toBe('待复核')
-
-    // 店长无权复核收货异常；有权限角色复核后才可关单
-    const deniedReview = await request(app).post(`/api/ingest/exceptions/${excRows[0].id}/review`)
-      .set('Authorization', `Bearer ${storeToken}`).send({ decision: 'confirm' })
-    expect(deniedReview.status).toBe(403)
-    const approvedReview = await request(app).post(`/api/ingest/exceptions/${excRows[0].id}/review`)
-      .set('Authorization', `Bearer ${adminToken}`).send({ decision: 'confirm', note: '核对无误' })
-    expect(approvedReview.status).toBe(200)
-    expect(approvedReview.body.data.status).toBe('已复核')
-    const reviewedReceipt = await db.query<{ status: string; reviewed_by: string }>('SELECT * FROM receipt_records WHERE receipt_no=?', [receiptNo])
-    expect(reviewedReceipt[0].status).toBe('已复核')
-    expect(reviewedReceipt[0].reviewed_by).toBeTruthy()
-
-    // 批次回执与明细可查，原始行可下钻
-    const batches = await request(app).get('/api/ingest/batches').set('Authorization', `Bearer ${adminToken}`)
-    expect(batches.status).toBe(200)
-    expect(batches.body.data.some((b: { batchId: string }) => b.batchId === receiptRes.body.data.batch.batchId)).toBe(true)
-    const detail = await request(app).get(`/api/ingest/batches/${receiptRes.body.data.batch.batchId}`).set('Authorization', `Bearer ${adminToken}`)
-    expect(detail.status).toBe(200)
-    expect(detail.body.data.rows).toHaveLength(1)
-    expect(detail.body.data.rows[0].raw.receiptNo).toBe(receiptNo)
-  })
-
-  it('Excel 导入：模板列序校验、成功入库、重复文件幂等、错误行整批回滚', async () => {
-    const headers = ['内部商品编码', '商品名称', '条码', '品类', '品牌', '采购单位', '仓储单位', '销售单位', '包装换算', '保质期天', '温区', '供应商']
-    const excelSku = `SKU-X${suffix}`.slice(0, 32)
-    const fileBuffer = workbookBuffer('product', [headers, [excelSku, 'Excel 导入商品', '', '其他', '', '箱', '件', '件', '1 箱=12 件', 365, '常温', '']])
-    const uploaded = await request(app).post('/api/ingest/excel').set('Authorization', `Bearer ${adminToken}`)
-      .field('type', 'product').attach('file', fileBuffer, 'product.xlsx')
-    expect(uploaded.status).toBe(200)
-    expect(uploaded.body.data.batch.status).toBe('accepted')
-    expect(uploaded.body.data.batch.accepted).toBe(1)
-    expect(uploaded.body.data.batch.sourceType).toBe('excel')
-    expect(uploaded.body.data.batch.fileName).toBe('product.xlsx')
-    expect(uploaded.body.data.batch.fileHash).toMatch(/^[a-f0-9]{64}$/)
-    expect(uploaded.body.data.batch.operatorName).toBeTruthy()
-
-    // 相同文件重复上传：提示原批次号，不新增标准对象
-    const duplicate = await request(app).post('/api/ingest/excel').set('Authorization', `Bearer ${adminToken}`)
-      .field('type', 'product').attach('file', fileBuffer, 'product.xlsx')
-    expect(duplicate.status).toBe(200)
-    expect(duplicate.body.data.duplicate).toBe(true)
-    expect(duplicate.body.data.originalBatchId).toBe(uploaded.body.data.batch.batchId)
-    const skuCount = await db.query('SELECT id FROM skus WHERE code=?', [excelSku])
-    expect(skuCount).toHaveLength(1)
-
-    // 含错误行：整批 0 行入库，返回行号/字段/原因
-    const locHeaders = ['位置编码', '位置名称', '位置类型', '所属组织', '温区能力', '面积或库容', '状态']
-    const goodCode = `EA-${suffix}`.slice(0, 20)
-    const badCode = `EB-${suffix}`.slice(0, 20)
-    const badBuffer = workbookBuffer('location', [
-      locHeaders,
-      [goodCode, '有效门店', '门店', '华东大区', '常温', 100, '启用'],
-      [badCode, '', '门店', '华东大区', '常温', 100, '启用'],
-    ])
-    const rejected = await request(app).post('/api/ingest/excel').set('Authorization', `Bearer ${adminToken}`)
-      .field('type', 'location').attach('file', badBuffer, 'location.xlsx')
-    expect(rejected.status).toBe(200)
-    expect(rejected.body.data.batch.status).toBe('rejected')
-    expect(rejected.body.data.batch.accepted).toBe(0)
-    expect(rejected.body.data.batch.rejected).toBe(2)
-    expect(rejected.body.data.errors.some((e: { row: number; field: string }) => e.row === 3 && e.field === '位置名称')).toBe(true)
-    expect((await db.query('SELECT id FROM locations WHERE code=?', [goodCode])).length).toBe(0)
-    expect((await db.query('SELECT id FROM locations WHERE code=?', [badCode])).length).toBe(0)
-
-    // 表头/列顺序不匹配：直接拒绝
-    const wrongHeader = workbookBuffer('location', [['位置名称', '位置编码'], ['x', 'y']])
-    const headerRejected = await request(app).post('/api/ingest/excel').set('Authorization', `Bearer ${adminToken}`)
-      .field('type', 'location').attach('file', wrongHeader, 'location.xlsx')
-    expect(headerRejected.status).toBe(400)
-    expect(headerRejected.body.message).toContain('表头不匹配')
-
-    // 模板下载：Sheet 名与列顺序与 PRD 一致
-    const templateRes = await request(app).get('/api/ingest/template/product').set('Authorization', `Bearer ${adminToken}`)
-      .buffer(true).parse((res, cb) => {
-        const chunks: Buffer[] = []
-        res.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-        res.on('end', () => cb(null, Buffer.concat(chunks)))
-      })
-    expect(templateRes.status).toBe(200)
-    expect(templateRes.headers['content-type']).toContain('spreadsheetml')
-    const wb = XLSX.read(templateRes.body as Buffer, { type: 'buffer' })
-    expect(wb.SheetNames).toContain('product')
-    const templateRows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets.product, { header: 1 })
-    expect(templateRows[0]).toEqual(headers)
-  })
-
-  it('数据权限边界：店长不能向无权门店录入或导入库存', async () => {
-    const res = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${storeToken}`).send({
-      type: 'inventory',
-      values: { snapshotDate: today, locationCode: '深圳南山店', skuCode: 'SKU-88213', qty: 10, stockStatus: '可售' },
-    })
-    expect(res.status).toBe(200)
-    expect(res.body.data.batch.status).toBe('rejected')
-    expect(res.body.data.errors.some((e: { reason: string }) => e.reason.includes('超出当前数据权限范围'))).toBe(true)
-  })
-
-  it('旧版类型别名与字段别名仍走同一管线，不再直接写原始字符串', async () => {
-    const res = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'inventory_snapshot',
-      values: { capturedAt: today, location: '杭州龙翔桥店', sku: 'SKU-88213', batchCode: 'B-LEGACY-1', expiryAt: dateOffset(60), qty: 66, stockStatus: '可售' },
-    })
-    expect(res.status).toBe(200)
-    expect(res.body.data.batch.status).toBe('accepted')
-    expect(res.body.data.batch.templateType).toBe('inventory')
-  })
-})
 
 describe('P1-B/C 沙箱映射层、连接器同步与全量复核', () => {
   let adminToken = ''
@@ -1511,11 +1235,11 @@ describe('P1-B/C 沙箱映射层、连接器同步与全量复核', () => {
     expect(first.body.data.baseline).toBe(true)
 
     const locCode = `RV-${suffix}`.slice(0, 20)
-    const created = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-      type: 'location', values: { code: locCode, name: '复核门店', type: '门店', org: '华东大区', status: '启用' },
-    })
-    expect(created.status).toBe(200)
-    expect(created.body.data.batch.status).toBe('accepted')
+    const tenantId = (await db.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE username='admin'"))[0].tenant_id
+    await db.execute(
+      `INSERT INTO locations(id,tenant_id,name,type,code,org_name,temp_zones,status,industry) VALUES(?,?,?,?,?,?,?,?,?)`,
+      [crypto.randomUUID(), tenantId, '复核门店', 'store', locCode, '华东大区', JSON.stringify(['常温']), '启用', 'supermarket'],
+    )
 
     const second = await request(app).post('/api/recheck/run').set('Authorization', `Bearer ${adminToken}`).send({})
     expect(second.status).toBe(200)
@@ -1761,44 +1485,6 @@ describe('P4 人-场-货：三业态模拟数据、节假日时段依据与 Exce
     }
   })
 
-  it('Excel 导出：标准数据列顺序与导入模板一致，作战计划包含时段/人/场/货/风险/方案', async () => {
-    const parseBinary = (res: { on: (event: string, cb: (chunk: Buffer) => void) => void }, cb: (err: null, body: Buffer) => void) => {
-      const chunks: Buffer[] = []
-      res.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-      res.on('end', () => cb(null, Buffer.concat(chunks)))
-    }
-    const std = await request(app).get('/api/export/standard?types=location,product,inventory')
-      .set('Authorization', `Bearer ${adminToken}`).buffer(true).parse(parseBinary)
-    expect(std.status).toBe(200)
-    expect(std.headers['content-type']).toContain('spreadsheetml')
-    const wb = XLSX.read(std.body as Buffer, { type: 'buffer' })
-    expect(wb.SheetNames).toEqual(['location', 'product', 'inventory'])
-    const locRows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets.location, { header: 1 })
-    expect(locRows[0]).toEqual(FORM_SCHEMAS.location.headers)
-    expect(locRows.length).toBeGreaterThan(1)
-    const invRows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets.inventory, { header: 1 })
-    expect(invRows[0]).toEqual(FORM_SCHEMAS.inventory.headers)
-    expect(invRows.length).toBeGreaterThan(1)
-
-    // 店长导出仅包含本店数据
-    const storeStd = await request(app).get('/api/export/standard?types=location,inventory')
-      .set('Authorization', `Bearer ${storeToken}`).buffer(true).parse(parseBinary)
-    expect(storeStd.status).toBe(200)
-    const swb = XLSX.read(storeStd.body as Buffer, { type: 'buffer' })
-    const storeLocRows = XLSX.utils.sheet_to_json<unknown[]>(swb.Sheets.location, { header: 1 })
-    expect(storeLocRows).toHaveLength(2)
-    expect(storeLocRows[1][1]).toBe('杭州龙翔桥店')
-
-    const plan = await request(app).get(`/api/planning/export?industry=restaurant&date=${SIM_DATE}`)
-      .set('Authorization', `Bearer ${adminToken}`).buffer(true).parse(parseBinary)
-    expect(plan.status).toBe(200)
-    expect(plan.headers['content-type']).toContain('spreadsheetml')
-    const pwb = XLSX.read(plan.body as Buffer, { type: 'buffer' })
-    expect(pwb.SheetNames).toEqual(['时段策略', '人', '场', '货', '风险预警', '人场货调配', '作战计划', '任务清单', '建议方案'])
-    const strategy = XLSX.utils.sheet_to_json<unknown[]>(pwb.Sheets['时段策略'], { header: 1 })
-    expect(strategy[0]).toContain('节假日时段')
-    expect(strategy.length).toBeGreaterThan(1)
-  })
 })
 
 describe('P4 扩展：12 月场景日历、10 业态、场景概率、作战计划与结构化场地/多商品运单', () => {
@@ -1937,12 +1623,6 @@ describe('已知问题修复回归：场景分组、财务权限、组织导入�
   beforeAll(async () => {
     adminToken = await tokenFor('admin')
   })
-
-  function binaryParser(res: { on: (event: string, cb: (chunk: Buffer) => void) => void }, cb: (err: null, body: Buffer) => void) {
-    const chunks: Buffer[] = []
-    res.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-    res.on('end', () => cb(null, Buffer.concat(chunks)))
-  }
 
   it('场景标签按月分组、去重，移除「跨年 / 节假日」重复项', async () => {
     const catalog = await request(app).get('/api/catalog').set('Authorization', `Bearer ${adminToken}`)
@@ -2184,19 +1864,12 @@ describe('代码审查修复回归：权限边界、导出导入与数据一致�
   let adminToken = ''
   let tenantId = ''
   const createdUsers: string[] = []
-  const createdBatchIds: string[] = []
 
   beforeAll(async () => {
     adminToken = await tokenFor('admin')
     const rows = await db.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE username='admin'")
     tenantId = rows[0].tenant_id
   })
-
-  function binaryParser(res: { on: (event: string, cb: (chunk: Buffer) => void) => void }, cb: (err: null, body: Buffer) => void) {
-    const chunks: Buffer[] = []
-    res.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-    res.on('end', () => cb(null, Buffer.concat(chunks)))
-  }
 
   async function tokenForCode(username: string) {
     return tokenFor(username)
@@ -2221,61 +1894,6 @@ describe('代码审查修复回归：权限边界、导出导入与数据一致�
   async function cleanupUser(userId: string) {
     await db.execute('DELETE FROM node_assignees WHERE user_id=?', [userId])
     await db.execute('DELETE FROM users WHERE id=?', [userId])
-  }
-
-  it('导入批次列表与详情按位置/品类范围隔离，越权批次返回 404', async () => {
-    const suffix = Date.now().toString(36)
-    const sku = (await db.query<{ id: string }>("SELECT id FROM skus WHERE code='SKU-88213'"))[0]
-    const locOut = (await db.query<{ id: string }>("SELECT id FROM locations WHERE name='宁波鼓楼店'"))[0]
-    const locIn = (await db.query<{ id: string }>("SELECT id FROM locations WHERE name='杭州龙翔桥店'"))[0]
-    const codeOut = `RVB-${suffix}-OUT`
-    const codeIn = `RVB-${suffix}-IN`
-    const ingest = async (locationCode: string, batchCode: string) => {
-      const res = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`).send({
-        type: 'inventory',
-        values: {
-          snapshotDate: '2021-03-01', locationCode, skuCode: 'SKU-88213', batchCode,
-          expiryAt: '2030-12-31', qty: 5, unit: '件', stockStatus: '可售', binLocation: 'R-01',
-        },
-      })
-      expect(res.status).toBe(200)
-      expect(res.body.data.batch.status).toBe('accepted')
-      return String(res.body.data.batch.batchId)
-    }
-    let outBatchId = ''
-    let inBatchId = ''
-    try {
-      outBatchId = await ingest('宁波鼓楼店', codeOut)
-      inBatchId = await ingest('杭州龙翔桥店', codeIn)
-      createdBatchIds.push(outBatchId, inBatchId)
-      const managerToken = await tokenFor('manager_li')
-      const list = await request(app).get('/api/ingest/batches').set('Authorization', `Bearer ${managerToken}`)
-      expect(list.status).toBe(200)
-      const ids = (list.body.data as Array<{ batchId: string }>).map((b) => b.batchId)
-      expect(ids).toContain(inBatchId)
-      expect(ids).not.toContain(outBatchId)
-      const denied = await request(app).get(`/api/ingest/batches/${outBatchId}`).set('Authorization', `Bearer ${managerToken}`)
-      expect(denied.status).toBe(404)
-      const allowed = await request(app).get(`/api/ingest/batches/${inBatchId}`).set('Authorization', `Bearer ${managerToken}`)
-      expect(allowed.status).toBe(200)
-      expect(allowed.body.data.batch.batchId).toBe(inBatchId)
-      const adminList = await request(app).get('/api/ingest/batches').set('Authorization', `Bearer ${adminToken}`)
-      const adminIds = (adminList.body.data as Array<{ batchId: string }>).map((b) => b.batchId)
-      expect(adminIds).toContain(outBatchId)
-      expect(adminIds).toContain(inBatchId)
-    } finally {
-      await db.execute('DELETE FROM snapshots WHERE location_id=? AND sku_id=? AND batch_id IN (SELECT id FROM batches WHERE code IN (?,?))', [locOut.id, sku.id, codeOut, codeIn])
-      await db.execute('DELETE FROM snapshots WHERE location_id=? AND sku_id=? AND batch_id IN (SELECT id FROM batches WHERE code IN (?,?))', [locIn.id, sku.id, codeOut, codeIn])
-      await db.execute('DELETE FROM batches WHERE code IN (?,?)', [codeOut, codeIn])
-      for (const id of [outBatchId, inBatchId]) await removeImportBatch(id)
-    }
-  })
-
-  async function removeImportBatch(batchId: string) {
-    if (!batchId) return
-    await db.execute('DELETE FROM import_files WHERE batch_id=?', [batchId])
-    await db.execute('DELETE FROM import_rows WHERE batch_id=?', [batchId])
-    await db.execute('DELETE FROM import_batches WHERE id=?', [batchId])
   }
 
   it('复核差异列表与确认按位置/品类范围隔离，越权确认返回 403', async () => {
@@ -2328,62 +1946,34 @@ describe('代码审查修复回归：权限边界、导出导入与数据一致�
     const scoped = await createScopedUser('cats', ['常温乳品'])
     const suffix = Date.now().toString(36)
     const skuCode = `CATSKU${suffix}`.slice(0, 30)
+    const actor = {
+      id: scoped.userId, tenantId, name: '范围测试员', role: '供应链计划', scope: '全市',
+      amountPermission: true, categoryScope: ['常温乳品'],
+    }
     try {
-      const rejected = async (body: Record<string, unknown>) => {
-        const res = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${scoped.token}`).send(body)
-        expect(res.status).toBe(200)
-        expect(res.body.data.batch.status).toBe('rejected')
-        expect(JSON.stringify(res.body.data.errors)).toContain('商品品类超出当前数据权限范围')
+      const rejected = async (type: string, values: Record<string, unknown>) => {
+        const result = await ingestManual(actor, type, values)
+        expect(result.ok).toBe(true)
+        expect(result.batch?.status).toBe('rejected')
+        expect(JSON.stringify(result.batch?.errors || [])).toContain('商品品类超出当前数据权限范围')
       }
-      await rejected({
-        type: 'inventory',
-        values: { snapshotDate: dateOffset(-30), locationCode: '杭州龙翔桥店', skuCode: 'SKU-77120', batchCode: `CAT-${suffix}`, expiryAt: dateOffset(30), qty: 2, stockStatus: '可售' },
+      await rejected('inventory', { snapshotDate: dateOffset(-30), locationCode: '杭州龙翔桥店', skuCode: 'SKU-77120', batchCode: `CAT-${suffix}`, expiryAt: dateOffset(30), qty: 2, stockStatus: '可售' })
+      await rejected('sales', { salesDate: dateOffset(-30), storeCode: '杭州龙翔桥店', skuCode: 'SKU-77120', qty: 1, recordType: '销售' })
+      await rejected('inbound', { docNo: `CAT-DOC-${suffix}`, docType: '采购单', supplierOrSource: '测试供应商', skuCode: 'SKU-77120', qty: 3, orderedAt: dateOffset(-2), expectedAt: dateOffset(1), status: '在途' })
+      await rejected('product', {
+        skuCode, name: '越权品类测试商品', category: '冷藏乳品', purchaseUnit: '箱', storageUnit: '件', salesUnit: '件',
+        conversion: '1 箱=6 件', shelfLifeDays: 30, tempZone: '冷藏',
       })
-      await rejected({
-        type: 'sales',
-        values: { salesDate: dateOffset(-30), storeCode: '杭州龙翔桥店', skuCode: 'SKU-77120', qty: 1, recordType: '销售' },
+      const allowed = await ingestManual(actor, 'product', {
+        skuCode, name: '权限内品类测试商品', category: '常温乳品', purchaseUnit: '箱', storageUnit: '件', salesUnit: '件',
+        conversion: '1 箱=6 件', shelfLifeDays: 30, tempZone: '常温',
       })
-      await rejected({
-        type: 'inbound',
-        values: { docNo: `CAT-DOC-${suffix}`, docType: '采购单', supplierOrSource: '测试供应商', skuCode: 'SKU-77120', qty: 3, orderedAt: dateOffset(-2), expectedAt: dateOffset(1), status: '在途' },
-      })
-      await rejected({
-        type: 'product',
-        values: {
-          skuCode, name: '越权品类测试商品', category: '冷藏乳品', purchaseUnit: '箱', storageUnit: '件', salesUnit: '件',
-          conversion: '1 箱=6 件', shelfLifeDays: 30, tempZone: '冷藏',
-        },
-      })
-      const allowed = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${scoped.token}`).send({
-        type: 'product',
-        values: {
-          skuCode, name: '权限内品类测试商品', category: '常温乳品', purchaseUnit: '箱', storageUnit: '件', salesUnit: '件',
-          conversion: '1 箱=6 件', shelfLifeDays: 30, tempZone: '常温',
-        },
-      })
-      expect(allowed.status).toBe(200)
-      expect(allowed.body.data.batch.status).toBe('accepted')
-      createdBatchIds.push(String(allowed.body.data.batch.batchId))
+      expect(allowed.ok).toBe(true)
+      expect(allowed.batch?.status).toBe('accepted')
     } finally {
       await db.execute('DELETE FROM skus WHERE code=? AND tenant_id=?', [skuCode, tenantId])
       await cleanupUser(scoped.userId)
     }
-  })
-
-  it('标准导出：无金额权限拒绝销售表，默认导出自动剔除销售数据', async () => {
-    const managerToken = await tokenFor('manager_li')
-    const denied = await request(app).get('/api/export/standard?types=sales').set('Authorization', `Bearer ${managerToken}`)
-    expect(denied.status).toBe(403)
-    const filtered = await request(app).get('/api/export/standard')
-      .set('Authorization', `Bearer ${managerToken}`).buffer(true).parse(binaryParser)
-    expect(filtered.status).toBe(200)
-    const wb = XLSX.read(filtered.body as Buffer, { type: 'buffer' })
-    expect(wb.SheetNames).not.toContain('sales')
-    const allowed = await request(app).get('/api/export/standard?types=sales')
-      .set('Authorization', `Bearer ${adminToken}`).buffer(true).parse(binaryParser)
-    expect(allowed.status).toBe(200)
-    const adminWb = XLSX.read(allowed.body as Buffer, { type: 'buffer' })
-    expect(adminWb.SheetNames).toContain('sales')
   })
 
   it('洞察与 Agent 临期任务仅统计品类范围内的数据', async () => {
@@ -2537,68 +2127,6 @@ describe('代码审查修复回归：权限边界、导出导入与数据一致�
     expect(bound.some((r: { scopeDimensions?: string[] }) => (r.scopeDimensions || []).includes('store'))).toBe(true)
   })
 
-  it('Excel 日期序列值按字段类型规范化为日期字符串并正确落库', async () => {
-    const suffix = Date.now().toString(36)
-    const serial = 45066
-    const parsed = XLSX.SSF.parse_date_code(serial)!
-    const expected = `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`
-    const wb = XLSX.utils.book_new()
-    const ws = XLSX.utils.aoa_to_sheet([FORM_SCHEMAS.inventory.headers])
-    XLSX.utils.sheet_add_aoa(ws, [[
-      serial, '杭州龙翔桥店', 'SKU-88213', `REVDATE-${suffix}`, '', '2030-12-31', 9, '件', '可售', 'D-01',
-    ]], { origin: 'A2' })
-    XLSX.utils.book_append_sheet(wb, ws, FORM_SCHEMAS.inventory.sheetName)
-    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
-    const res = await request(app).post('/api/ingest/excel')
-      .set('Authorization', `Bearer ${adminToken}`)
-      .field('type', 'inventory')
-      .attach('file', buffer, 'dates.xlsx')
-    expect(res.status).toBe(200)
-    expect(res.body.data.batch.status).toBe('accepted')
-    createdBatchIds.push(String(res.body.data.batch.batchId))
-    const snap = await db.query<{ business_date: string; captured_at: string }>(
-      `SELECT sn.business_date,sn.captured_at FROM snapshots sn JOIN batches b ON b.id=sn.batch_id
-       WHERE b.code=?`, [`REVDATE-${suffix}`])
-    expect(snap).toHaveLength(1)
-    expect(snap[0].business_date).toBe(expected)
-  })
-
-  it('同一文件按不同类型导入不会误判为重复文件', async () => {
-    const suffix = Date.now().toString(36)
-    const locCode = `RVD${suffix}`.toUpperCase().slice(0, 18)
-    const skuCode = `RVSKU${suffix}`.toUpperCase().slice(0, 28)
-    const locName = `复审位置${suffix}`
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
-      FORM_SCHEMAS.location.headers,
-      [locCode, locName, '门店', '华东大区', '常温,冷藏', 100, '启用'],
-    ]), FORM_SCHEMAS.location.sheetName)
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
-      FORM_SCHEMAS.product.headers,
-      [skuCode, '复审测试商品', '', '饮料/包装水', '', '箱', '瓶', '瓶', '1 箱=12 瓶', 365, '常温', ''],
-    ]), FORM_SCHEMAS.product.sheetName)
-    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer
-    const first = await request(app).post('/api/ingest/excel')
-      .set('Authorization', `Bearer ${adminToken}`).field('type', 'location').attach('file', buffer, 'multi-sheet.xlsx')
-    expect(first.status).toBe(200)
-    expect(first.body.data.batch.status).toBe('accepted')
-    expect(first.body.data.duplicate).toBe(false)
-    createdBatchIds.push(String(first.body.data.batch.batchId))
-    const second = await request(app).post('/api/ingest/excel')
-      .set('Authorization', `Bearer ${adminToken}`).field('type', 'product').attach('file', buffer, 'multi-sheet.xlsx')
-    expect(second.status).toBe(200)
-    expect(second.body.data.batch.status).toBe('accepted')
-    expect(second.body.data.duplicate).toBe(false)
-    expect(second.body.data.batch.templateType).toBe('product')
-    createdBatchIds.push(String(second.body.data.batch.batchId))
-    const loc = await db.query<{ id: string }>('SELECT id FROM locations WHERE code=?', [locCode])
-    expect(loc).toHaveLength(1)
-    const sku = await db.query<{ id: string }>('SELECT id FROM skus WHERE code=?', [skuCode])
-    expect(sku).toHaveLength(1)
-    await db.execute('DELETE FROM skus WHERE id=?', [sku[0].id])
-    await db.execute('DELETE FROM locations WHERE id=?', [loc[0].id])
-  })
-
   it('仓库主管种子范围可解析到「杭州仓甲」并看到权限内数据', async () => {
     const chenToken = await tokenFor('warehouse_chen')
     const userRow = (await db.query<{ scope: string }>("SELECT scope FROM users WHERE username='warehouse_chen'"))[0]
@@ -2678,90 +2206,525 @@ describe('代码审查修复回归：权限边界、导出导入与数据一致�
     expect(Number(incomplete[0].c)).toBe(0)
   })
 
-  it('标准导出工作簿可直接按原模板逐类型回导（含前置仓与全部商品/枚举）', async () => {
-    const exported = await request(app).get('/api/export/standard')
-      .set('Authorization', `Bearer ${adminToken}`).buffer(true).parse(binaryParser)
-    expect(exported.status).toBe(200)
-    const buffer = exported.body as Buffer
-    const wb = XLSX.read(buffer, { type: 'buffer' })
-    expect(wb.SheetNames).toEqual(['location', 'product', 'inventory', 'sales', 'inbound', 'receipt'])
-    const frontRow = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets['location'], { header: 1 })
-      .find((row) => String(row[1]) === '前置仓·城东')
-    expect(frontRow).toBeTruthy()
-    const productRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets['product'])
-    expect(productRows.length).toBeGreaterThan(0)
-    expect(productRows.every((row) => String(row['采购单位'] || '') !== '' && String(row['品类'] || '') !== '')).toBe(true)
-    const tempTypes = ['location', 'product', 'inventory', 'sales', 'inbound', 'receipt']
-    for (const type of tempTypes) {
-      const res = await request(app).post('/api/ingest/excel')
-        .set('Authorization', `Bearer ${adminToken}`).field('type', type)
-        .field('overwrite', 'false')
-        .attach('file', buffer, 'standard-roundtrip.xlsx')
-      expect(res.status, `${type}: ${JSON.stringify(res.body?.data?.errors || res.body?.message || '')}`).toBe(200)
-      expect(res.body.data.batch.status, `${type}: ${JSON.stringify(res.body.data.batch.errors || res.body.data.batch.notice)}`).toBe('accepted')
-      createdBatchIds.push(String(res.body.data.batch.batchId))
-    }
+  afterAll(async () => {
+    for (const userId of createdUsers) await cleanupUser(userId)
   })
+})
 
-  it('主数据覆盖：位置/商品显式覆盖才更新，前置仓类型保持不变', async () => {
-    const suffix = Date.now().toString(36)
-    const skuCode = `OVR${suffix}`.toUpperCase().slice(0, 28)
-    const front = (await db.query<{ id: string; code: string; name: string; type: string; org_name: string; temp_zones: string; area: number | null; status: string }>(
-      "SELECT * FROM locations WHERE type='front' LIMIT 1"))[0]
-    const values = (supplier: string) => ({
-      skuCode, name: '覆盖测试商品', barcode: '', category: '饮料/包装水', brand: '测试品牌',
-      purchaseUnit: '箱', storageUnit: '瓶', salesUnit: '瓶', conversion: '1 箱=12 瓶',
-      shelfLifeDays: 365, tempZone: '常温', supplier,
-    })
-    let createdSkuId = ''
-    try {
-      const created = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`)
-        .send({ type: 'product', values: values('初始供应商') })
-      expect(created.body.data.batch.status).toBe('accepted')
-      createdBatchIds.push(String(created.body.data.batch.batchId))
-      const skuRow = (await db.query<{ id: string }>('SELECT id FROM skus WHERE code=?', [skuCode]))[0]
-      createdSkuId = skuRow.id
-      const noOverwrite = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`)
-        .send({ type: 'product', values: values('新供应商') })
-      expect(noOverwrite.body.data.batch.status).toBe('rejected')
-      createdBatchIds.push(String(noOverwrite.body.data.batch.batchId))
-      const overwritten = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`)
-        .send({ type: 'product', values: values('新供应商'), overwrite: true })
-      expect(overwritten.body.data.batch.status).toBe('accepted')
-      createdBatchIds.push(String(overwritten.body.data.batch.batchId))
-      const afterSku = (await db.query<{ supplier_name: string; brand: string }>('SELECT supplier_name,brand FROM skus WHERE id=?', [createdSkuId]))[0]
-      expect(afterSku.supplier_name).toBe('新供应商')
-      expect(afterSku.brand).toBe('测试品牌')
+describe('系统设置改版与数据源收敛回归', () => {
+  let adminToken = ''
+  let cityToken = ''
+  let tenantId = ''
+  const createdConnectorIds: string[] = []
 
-      const nextTempZones = JSON.parse(front.temp_zones || '[]') as string[]
-      const nextZones = nextTempZones.includes('冷冻') ? nextTempZones : [...nextTempZones, '冷冻']
-      const locValues = {
-        code: front.code, name: front.name, type: '门店', org: front.org_name,
-        tempZones: nextZones.join(','), area: 321, status: front.status,
-      }
-      const locNoOverwrite = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`)
-        .send({ type: 'location', values: locValues })
-      expect(locNoOverwrite.body.data.batch.status).toBe('rejected')
-      createdBatchIds.push(String(locNoOverwrite.body.data.batch.batchId))
-      const locOverwritten = await request(app).post('/api/ingest/manual').set('Authorization', `Bearer ${adminToken}`)
-        .send({ type: 'location', values: locValues, overwrite: true })
-      expect(locOverwritten.body.data.batch.status).toBe('accepted')
-      createdBatchIds.push(String(locOverwritten.body.data.batch.batchId))
-      const afterLoc = (await db.query<{ type: string; temp_zones: string; area: number }>('SELECT type,temp_zones,area FROM locations WHERE id=?', [front.id]))[0]
-      expect(afterLoc.type).toBe('front')
-      expect(JSON.parse(afterLoc.temp_zones).sort()).toEqual([...nextZones].sort())
-      expect(Number(afterLoc.area)).toBe(321)
-    } finally {
-      if (front) {
-        await db.execute('UPDATE locations SET type=?,org_name=?,temp_zones=?,area=?,status=? WHERE id=?',
-          [front.type, front.org_name, front.temp_zones, front.area, front.status, front.id])
-      }
-      if (createdSkuId) await db.execute('DELETE FROM skus WHERE id=?', [createdSkuId])
-    }
+  beforeAll(async () => {
+    adminToken = await tokenFor('admin')
+    cityToken = await tokenFor('city_zhang')
+    const rows = await db.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE username='admin'")
+    tenantId = rows[0].tenant_id
   })
 
   afterAll(async () => {
-    for (const batchId of createdBatchIds) await removeImportBatch(batchId)
-    for (const userId of createdUsers) await cleanupUser(userId)
+    for (const id of createdConnectorIds) {
+      await db.execute('DELETE FROM connectors WHERE id=?', [id])
+      await db.execute('DELETE FROM field_mappings WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM value_mappings WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM external_id_bindings WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM mapping_versions WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM connector_sync_runs WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM raw_records WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM connector_docs WHERE connector_id=?', [id])
+    }
+  })
+
+  it('业务数据人工导入导出路由已下线（404），组织与权限配置导入仍可用', async () => {
+    const checks: Array<['post' | 'get', string, unknown?]> = [
+      ['post', '/api/ingest/manual', { type: 'location', values: {} }],
+      ['post', '/api/ingest/excel'],
+      ['get', '/api/ingest/template/location'],
+      ['get', '/api/ingest/batches'],
+      ['get', '/api/export/standard'],
+      ['get', '/api/planning/export?industry=supermarket'],
+    ]
+    for (const [method, path, body] of checks) {
+      const req = method === 'post' ? request(app).post(path).send(body || {}) : request(app).get(path)
+      const res = await req.set('Authorization', `Bearer ${adminToken}`)
+      expect(res.status, `${method.toUpperCase()} ${path}`).toBe(404)
+    }
+    const orgTemplate = await request(app).get('/api/org/import/template').set('Authorization', `Bearer ${adminToken}`)
+    expect(orgTemplate.status).toBe(200)
+    const permTemplate = await request(app).get('/api/org/config/permissions/template').set('Authorization', `Bearer ${adminToken}`)
+    expect(permTemplate.status).toBe(200)
+  })
+
+  it('品牌与专属门户：公开品牌默认值、管理员保存校验与专属入口识别', async () => {
+    const pubDefault = await request(app).get('/api/portal/branding')
+    expect(pubDefault.status).toBe(200)
+    expect(pubDefault.body.data.brandName).toBeTruthy()
+    expect(pubDefault.body.data.fromOss).toBe(false)
+
+    const original = await request(app).get('/api/portal/settings').set('Authorization', `Bearer ${adminToken}`)
+    expect(original.status).toBe(200)
+
+    const denied = await request(app).get('/api/portal/settings').set('Authorization', `Bearer ${cityToken}`)
+    expect(denied.status).toBe(403)
+
+    const badSlug = await request(app).put('/api/portal/settings').set('Authorization', `Bearer ${adminToken}`)
+      .send({ ...original.body.data, portalSlug: 'Invalid Slug!' })
+    expect(badSlug.status).toBe(400)
+    const badUrl = await request(app).put('/api/portal/settings').set('Authorization', `Bearer ${adminToken}`)
+      .send({ ...original.body.data, portalDomain: 'ftp://bad-domain' })
+    expect(badUrl.status).toBe(400)
+    const badColor = await request(app).put('/api/portal/settings').set('Authorization', `Bearer ${adminToken}`)
+      .send({ ...original.body.data, brandColor: 'purple' })
+    expect(badColor.status).toBe(400)
+    const badPalette = await request(app).put('/api/portal/settings').set('Authorization', `Bearer ${adminToken}`)
+      .send({ ...original.body.data, brandPalette: 'rainbow' })
+    expect(badPalette.status).toBe(400)
+    const badStyle = await request(app).put('/api/portal/settings').set('Authorization', `Bearer ${adminToken}`)
+      .send({ ...original.body.data, customStyle: { angle: 999, tone: 'dark' } })
+    expect(badStyle.status).toBe(400)
+    const badCustomPalette = await request(app).put('/api/portal/settings').set('Authorization', `Bearer ${adminToken}`)
+      .send({ ...original.body.data, brandPalette: 'custom', customPalette: ['#112233'] })
+    expect(badCustomPalette.status).toBe(400)
+
+    const slug = `acme-${Date.now().toString(36)}`
+    try {
+      const saved = await request(app).put('/api/portal/settings').set('Authorization', `Bearer ${adminToken}`).send({
+        brandName: '华星供应链', moduleTitle: '品牌门户', logoMark: '华', logoImage: '',
+        brandColor: '#123ABC', brandPalette: 'ocean', customPalette: ['#112233', '#445566', '#778899'],
+        customStyle: { angle: 210, tone: 'light' }, tagline: '让每一家门店都更聪明', loginStyle: 'minimal',
+        portalDomain: 'https://supply.huaxing.example', portalSlug: slug,
+        ossEntryUrl: 'https://portal.huaxing.example',
+        allowedOrigins: ['https://portal.huaxing.example', 'https://www.huaxing.example'],
+      })
+      expect(saved.status).toBe(200)
+      expect(saved.body.data.brandName).toBe('华星供应链')
+      expect(saved.body.data.portalSlug).toBe(slug)
+      expect(saved.body.data.allowedOrigins).toHaveLength(2)
+      expect(saved.body.data.updatedBy).toBeTruthy()
+      const branding = await request(app).get(`/api/portal/branding?portal=${slug}&from=oss`)
+      expect(branding.status).toBe(200)
+      expect(branding.body.data.brandName).toBe('华星供应链')
+      expect(branding.body.data.logoMark).toBe('华')
+      expect(branding.body.data.loginStyle).toBe('minimal')
+      expect(branding.body.data.brandPalette).toBe('ocean')
+      expect(branding.body.data.customPalette).toEqual(['#112233', '#445566', '#778899'])
+      expect(branding.body.data.customStyle).toEqual({ angle: 210, tone: 'light' })
+      expect(branding.body.data.matchedBySlug).toBe(true)
+      expect(branding.body.data.fromOss).toBe(true)
+      expect(branding.body.data.allowedOrigins).toBeUndefined()
+    } finally {
+      await request(app).put('/api/portal/settings').set('Authorization', `Bearer ${adminToken}`)
+        .send({ ...original.body.data, portalDomain: original.body.data.portalDomain || '', portalSlug: original.body.data.portalSlug || 'default' })
+    }
+  })
+
+  it('接口文档识别：OpenAPI 与行式文档转为可读字段，敏感信息脱敏', async () => {
+    const openApi = {
+      openapi: '3.0.0',
+      info: { title: '仓储开放接口', version: '2.1' },
+      paths: { '/openapi/v1/inventory/sync': { post: { summary: '同步库存' } } },
+      components: {
+        schemas: {
+          InventorySync: {
+            required: ['snap_date', 'loc_code', 'item_no', 'qty_on_hand'],
+            properties: {
+              snap_date: { type: 'string', format: 'date', description: '快照日期' },
+              loc_code: { type: 'string', description: '仓库编码' },
+              item_no: { type: 'string', description: '商品编码' },
+              qty_on_hand: { type: 'number', description: '在手数量', example: 25 },
+              exp_date: { type: 'string', format: 'date' },
+              mystery_flag: { type: 'string', description: '未知字段' },
+            },
+          },
+        },
+      },
+      apiKey: 'super-secret-token-value',
+      security: { token: 'abc123secret' },
+    }
+    const res = await request(app).post('/api/connectors/assist/parse-doc').set('Authorization', `Bearer ${adminToken}`)
+      .send({ text: JSON.stringify(openApi), sourceName: 'wms-openapi.json' })
+    expect(res.status).toBe(200)
+    const data = res.body.data
+    expect(data.title).toBe('仓储开放接口')
+    expect(data.suggestedObjectType).toBe('inventory')
+    expect(data.endpoints).toContain('POST /openapi/v1/inventory/sync')
+    const byRaw = new Map(data.fields.map((field: { rawName: string; label: string }) => [field.rawName, field.label]))
+    expect(byRaw.get('snap_date')).toBe('快照日期')
+    expect(byRaw.get('loc_code')).toBe('位置编码')
+    expect(byRaw.get('item_no')).toBe('内部商品编码')
+    expect(byRaw.get('qty_on_hand')).toBe('数量')
+    expect(byRaw.get('exp_date')).toBe('到期日')
+    const unknown = data.fields.find((field: { rawName: string }) => field.rawName === 'mystery_flag')
+    expect(unknown.label).toBeTruthy()
+    expect(/[一-龥]/.test(unknown.label)).toBe(true)
+    expect(data.redactedText).not.toContain('super-secret-token-value')
+    expect(data.redactedText).not.toContain('abc123secret')
+    expect(data.redactedText).toContain('***')
+
+    const textDoc = `# 销售接口
+POST /openapi/v1/sales/daily
+- biz_date string 必填 销售日期 示例: 2026-01-05
+- store_id string 必填 门店编码
+- sku_code string 必填 商品编码
+- sold_qty number 必填 销售数量
+- doc_kind string 必填 记录类型
+- mystery_flag string 选填 未知扩展字段`
+    const textRes = await request(app).post('/api/connectors/assist/parse-doc').set('Authorization', `Bearer ${adminToken}`).send({ text: textDoc })
+    expect(textRes.status).toBe(200)
+    expect(textRes.body.data.suggestedObjectType).toBe('sales')
+    const textByRaw = new Map(textRes.body.data.fields.map((field: { rawName: string; label: string }) => [field.rawName, field.label]))
+    expect(textByRaw.get('biz_date')).toBe('销售日期')
+    expect(textByRaw.get('store_id')).toBe('门店编码')
+    expect(textByRaw.get('mystery_flag')).toBe('未知扩展字段')
+
+    const empty = await request(app).post('/api/connectors/assist/parse-doc').set('Authorization', `Bearer ${adminToken}`).send({ text: '   ' })
+    expect(empty.status).toBe(400)
+  })
+
+  it('AI 对齐建议只补未映射字段，不覆盖用户手动连线，并基于最新草稿重新规划', async () => {
+    const created = await request(app).post('/api/connectors').set('Authorization', `Bearer ${adminToken}`).send({
+      name: 'AI 对齐测试连接器', domain: 'wms', vendor: 'custom-ai', protocol: 'api', environment: 'sandbox',
+    })
+    expect(created.status).toBe(200)
+    const connectorId = created.body.data.id as string
+    createdConnectorIds.push(connectorId)
+    const externalFields = [
+      { rawName: 'snap_date', label: '快照日期', description: '', type: 'date', required: true, example: '2026-01-01' },
+      { rawName: 'loc_code', label: '位置编码', description: '', type: 'string', required: true, example: 'SEED-1' },
+      { rawName: 'item_no', label: '内部商品编码', description: '', type: 'string', required: true, example: 'SKU-88213' },
+      { rawName: 'qty_on_hand', label: '数量', description: '', type: 'number', required: true, example: '12' },
+      { rawName: 'state', label: '状态', description: '', type: 'string', required: true, example: '可售' },
+      { rawName: 'lot_no', label: '批次号', description: '', type: 'string', required: false, example: 'B1' },
+      { rawName: 'exp_date', label: '到期日', description: '', type: 'date', required: false, example: '2027-01-01' },
+    ]
+    const manualDraft = [
+      { externalField: 'loc_code', internalField: 'locationCode', transform: 'direct' },
+    ]
+    const plan = await request(app).post(`/api/connectors/${connectorId}/assist/plan`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ objectType: 'inventory', draftMappings: manualDraft, externalFields })
+    expect(plan.status).toBe(200)
+    const suggestions = plan.body.data.suggestions as Array<{ internalField: string; externalField: string; transform: string; confidence: number }>
+    expect(suggestions.some((item) => item.internalField === 'locationCode' || item.externalField === 'loc_code')).toBe(false)
+    expect(suggestions.some((item) => item.internalField === 'snapshotDate' && item.externalField === 'snap_date' && item.transform === 'date')).toBe(true)
+    expect(suggestions.some((item) => item.internalField === 'skuCode' && item.externalField === 'item_no')).toBe(true)
+    expect(suggestions.some((item) => item.internalField === 'qty' && item.externalField === 'qty_on_hand' && item.transform === 'number')).toBe(true)
+
+    // 用户打断后把 snatch? 手动改接 qty_on_hand → 库存状态；重新规划应尊重用户修改，不再建议该字段
+    const revisedDraft = [
+      { externalField: 'loc_code', internalField: 'locationCode', transform: 'direct' },
+      { externalField: 'qty_on_hand', internalField: 'stockStatus', transform: 'direct' },
+    ]
+    const replan = await request(app).post(`/api/connectors/${connectorId}/assist/plan`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ objectType: 'inventory', draftMappings: revisedDraft, externalFields })
+    expect(replan.status).toBe(200)
+    const revised = replan.body.data.suggestions as Array<{ internalField: string; externalField: string }>
+    expect(revised.some((item) => item.internalField === 'stockStatus' || item.externalField === 'qty_on_hand')).toBe(false)
+    expect(revised.some((item) => item.internalField === 'locationCode' || item.externalField === 'loc_code')).toBe(false)
+  })
+
+  it('对接验收：预置仓储连接器验收通过，Agent 自动验收不自动处理业务复核差异', async () => {
+    const list = await request(app).get('/api/connectors').set('Authorization', `Bearer ${adminToken}`)
+    expect(list.status).toBe(200)
+    const connectors = list.body.data as Array<{ id: string; name: string; domain: string; vendor: string }>
+    const wms = connectors.find((item) => item.vendor === 'wms-a' && item.name.includes('仓储管理系统'))
+    expect(wms, '预置仓储沙箱连接器').toBeTruthy()
+    const verified = await request(app).post(`/api/connectors/${wms!.id}/verify`).set('Authorization', `Bearer ${adminToken}`).send({})
+    expect(verified.status).toBe(200)
+    expect(verified.body.data.passed).toBe(true)
+    expect(verified.body.data.steps).toHaveLength(4)
+    expect(verified.body.data.steps.every((step: { status: string }) => step.status !== 'fail')).toBe(true)
+
+    const diffId = crypto.randomUUID()
+    await db.execute(
+      `INSERT INTO data_recheck_diffs(id,tenant_id,job_run_id,object_type,object_key,diff_type,before_json,after_json,status,created_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      [diffId, tenantId, 'agent-verify-test', 'location', 'TEST-DIFF-LOC', 'changed', '{"name":"旧"}', '{"name":"新"}', 'pending', new Date().toISOString()],
+    )
+    try {
+      const agent = await request(app).post(`/api/connectors/${wms!.id}/verify/agent`).set('Authorization', `Bearer ${adminToken}`).send({})
+      expect(agent.status).toBe(200)
+      expect(agent.body.data.result.passed).toBe(true)
+      const diff = await db.query<{ status: string }>('SELECT status FROM data_recheck_diffs WHERE id=?', [diffId])
+      expect(diff[0].status).toBe('pending')
+    } finally {
+      await db.execute('DELETE FROM data_recheck_diffs WHERE id=?', [diffId])
+    }
+  })
+
+  it('对接验收：缺样本的收银连接器失败并给出指导，Agent 自动补齐样本后通过', async () => {
+    const list = await request(app).get('/api/connectors').set('Authorization', `Bearer ${adminToken}`)
+    const pos = (list.body.data as Array<{ id: string; vendor: string; name: string }>)
+      .find((item) => item.vendor === 'pos-a' && item.name.includes('收银系统'))
+    expect(pos, '预置收银沙箱连接器').toBeTruthy()
+    const verified = await request(app).post(`/api/connectors/${pos!.id}/verify`).set('Authorization', `Bearer ${adminToken}`).send({})
+    expect(verified.status).toBe(200)
+    expect(verified.body.data.passed).toBe(false)
+    const issue = verified.body.data.issues.find((item: { code: string }) => item.code === 'SANDBOX_NO_EVENTS')
+    expect(issue).toBeTruthy()
+    expect(issue.guidance).toContain('Agent')
+    expect(issue.fixAction?.type).toBe('auto-sample')
+
+    const agent = await request(app).post(`/api/connectors/${pos!.id}/verify/agent`).set('Authorization', `Bearer ${adminToken}`).send({})
+    expect(agent.status).toBe(200)
+    expect(agent.body.data.autoDone.some((item: string) => item.includes('沙箱样本'))).toBe(true)
+    expect(agent.body.data.result.passed).toBe(true)
+  }, 20000)
+
+  it('对接验收：缺必填映射的运输连接器失败，Agent 基于文档自动补全映射后通过', async () => {
+    const list = await request(app).get('/api/connectors').set('Authorization', `Bearer ${adminToken}`)
+    const tms = (list.body.data as Array<{ id: string; vendor: string; name: string }>)
+      .find((item) => item.vendor === 'tms-a' && item.name.includes('运输管理系统'))
+    expect(tms, '预置运输沙箱连接器').toBeTruthy()
+    const verified = await request(app).post(`/api/connectors/${tms!.id}/verify`).set('Authorization', `Bearer ${adminToken}`).send({})
+    expect(verified.status).toBe(200)
+    expect(verified.body.data.passed).toBe(false)
+    const missing = verified.body.data.issues.find((item: { code: string; field?: string }) => item.code === 'MAPPING_REQUIRED_MISSING' && item.field === '预计到货日')
+    expect(missing).toBeTruthy()
+    expect(missing.guidance).toBeTruthy()
+
+    const agent = await request(app).post(`/api/connectors/${tms!.id}/verify/agent`).set('Authorization', `Bearer ${adminToken}`).send({})
+    expect(agent.status).toBe(200)
+    expect(agent.body.data.autoDone.some((item: string) => item.includes('预计到货日'))).toBe(true)
+    expect(agent.body.data.result.passed).toBe(true)
+  }, 20000)
+
+  it('首批全量数据概况可读，管理员确认后可重新生成', async () => {
+    const summary = await request(app).get('/api/foundation/summary').set('Authorization', `Bearer ${adminToken}`)
+    expect(summary.status).toBe(200)
+    expect(summary.body.data.source).toBe('系统自动生成')
+    expect(summary.body.data.counts.snapshots).toBeGreaterThan(50)
+    expect(summary.body.data.counts.skus).toBeGreaterThan(10)
+    expect(summary.body.data.generatedAt).toBeTruthy()
+
+    const rejected = await request(app).post('/api/foundation/regenerate').set('Authorization', `Bearer ${adminToken}`).send({ confirm: '' })
+    expect(rejected.status).toBe(400)
+    const forbidden = await request(app).post('/api/foundation/regenerate').set('Authorization', `Bearer ${cityToken}`).send({ confirm: '重新生成' })
+    expect(forbidden.status).toBe(403)
+    // 准备旧 location ID 的内外编号绑定与组织节点引用，验证重建后会重映射而非悬空
+    const oldSeedLoc = (await db.query<{ id: string; code: string; name: string }>(
+      "SELECT id,code,name FROM locations WHERE tenant_id=? AND code='SEED-1' LIMIT 1", [tenantId]))[0]
+    expect(oldSeedLoc).toBeTruthy()
+    const wmsConnector = (await db.query<{ id: string }>("SELECT id FROM connectors WHERE tenant_id=? ORDER BY created_at LIMIT 1", [tenantId]))[0]
+    const bindingExt = `EXT-REGEN-${Date.now()}`
+    const bindRes = await request(app).post(`/api/connectors/${wmsConnector.id}/bindings`).set('Authorization', `Bearer ${adminToken}`)
+      .send({ entityType: 'location', externalId: bindingExt, internalId: oldSeedLoc.id })
+    expect(bindRes.status).toBe(200)
+    const testNodeId = crypto.randomUUID()
+    await db.execute(
+      `INSERT INTO org_nodes(id,tenant_id,parent_id,kind,name,sort_order,source,external_id,location_id,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      [testNodeId, tenantId, null, 'store', `重建引用测试节点_${Date.now()}`, 999, 'standard', '', oldSeedLoc.id, new Date().toISOString(), new Date().toISOString()],
+    )
+    const regenerated = await request(app).post('/api/foundation/regenerate').set('Authorization', `Bearer ${adminToken}`).send({ confirm: '重新生成' })
+    expect(regenerated.status).toBe(200)
+    expect(regenerated.body.data.counts.locations).toBeGreaterThanOrEqual(30)
+    expect(regenerated.body.data.counts.snapshots).toBeGreaterThan(50)
+    expect(regenerated.body.data.counts.connectors).toBeGreaterThanOrEqual(3)
+    const industries = await db.query<{ industry: string }>("SELECT DISTINCT industry FROM locations WHERE tenant_id=? AND code LIKE 'SIM-%'", [tenantId])
+    expect(industries.length).toBeGreaterThanOrEqual(3)
+    try {
+      const newSeedLoc = (await db.query<{ id: string }>("SELECT id FROM locations WHERE tenant_id=? AND code='SEED-1' LIMIT 1", [tenantId]))[0]
+      expect(newSeedLoc.id).not.toBe(oldSeedLoc.id)
+      const binding = (await db.query<{ internal_id: string }>(
+        'SELECT internal_id FROM external_id_bindings WHERE tenant_id=? AND external_id=?', [tenantId, bindingExt]))[0]
+      expect(binding.internal_id).toBe(newSeedLoc.id)
+      const node = (await db.query<{ location_id: string }>('SELECT location_id FROM org_nodes WHERE id=?', [testNodeId]))[0]
+      expect(node.location_id).toBe(newSeedLoc.id)
+      const dangling = await db.query<{ c: number }>(
+        "SELECT COUNT(*) AS c FROM org_nodes n WHERE n.tenant_id=? AND n.location_id<>'' AND NOT EXISTS (SELECT 1 FROM locations l WHERE l.id=n.location_id)", [tenantId])
+      expect(Number(dangling[0].c)).toBe(0)
+    } finally {
+      await db.execute('DELETE FROM external_id_bindings WHERE tenant_id=? AND external_id=?', [tenantId, bindingExt])
+      await db.execute('DELETE FROM org_nodes WHERE id=?', [testNodeId])
+    }
+  }, 30000)
+})
+
+describe('系统设置审查修复回归：脱敏、样本重建、覆盖同步与异常复核', () => {
+  let adminToken = ''
+  let tenantId = ''
+  const createdConnectorIds: string[] = []
+
+  beforeAll(async () => {
+    adminToken = await tokenFor('admin')
+    const rows = await db.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE username='admin'")
+    tenantId = rows[0].tenant_id
+  })
+
+  afterAll(async () => {
+    for (const id of createdConnectorIds) {
+      await db.execute('DELETE FROM connectors WHERE id=?', [id])
+      await db.execute('DELETE FROM field_mappings WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM value_mappings WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM external_id_bindings WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM mapping_versions WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM connector_sync_runs WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM raw_records WHERE connector_id=?', [id])
+      await db.execute('DELETE FROM connector_docs WHERE connector_id=?', [id])
+    }
+  })
+
+  it('接口文档 JSON 带引号 Authorization 密钥会脱敏，token schema 对象不会被改坏', async () => {
+    const doc = {
+      openapi: '3.0.0',
+      info: { title: '安全文档', version: '1' },
+      headers: { Authorization: 'Bearer sk-live-12345' },
+      components: {
+        schemas: {
+          Payload: {
+            required: ['snap_date'],
+            properties: {
+              snap_date: { type: 'string', description: '快照日期' },
+              token: { type: 'string', description: '访问令牌' },
+            },
+          },
+        },
+      },
+    }
+    const res = await request(app).post('/api/connectors/assist/parse-doc').set('Authorization', `Bearer ${adminToken}`)
+      .send({ text: JSON.stringify(doc) })
+    expect(res.status).toBe(200)
+    expect(res.body.data.fields.some((field: { rawName: string }) => field.rawName === 'snap_date')).toBe(true)
+    expect(res.body.data.redactedText).toContain('***')
+    expect(res.body.data.redactedText).not.toContain('sk-live-12345')
+    expect(res.body.data.redactedText).not.toContain('Bearer sk-live-12345')
+    const parsed = JSON.parse(res.body.data.redactedText) as { components: { schemas: { Payload: { properties: { token: { type: string } } } } } }
+    expect(parsed.components.schemas.Payload.properties.token.type).toBe('string')
+  })
+
+  it('连接器同步支持更新同一业务键的修正值，载荷变化会重新处理', async () => {
+    const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 4666).toString(36)}`.toUpperCase()
+    const lot = `LOTUPD-${suffix}`.slice(0, 40)
+    const today = dateOffset(0)
+    const expiry = dateOffset(60)
+    const basePayload = {
+      snap_date: today, loc_code: '杭州龙翔桥店', item_no: 'SKU-88213', lot,
+      exp_date: expiry, qty_on_hand: 30, uom: 'PCS', state: 'AVAILABLE', bin: 'U-01',
+    }
+    const created = await request(app).post('/api/connectors').set('Authorization', `Bearer ${adminToken}`).send({
+      name: '覆盖同步测试连接器', domain: 'wms', vendor: 'wms-a', protocol: 'api', environment: 'sandbox',
+      config: { events: [{ eventId: `evt-upd-${suffix}`, objectType: 'inventory', payload: basePayload }] },
+    })
+    expect(created.status).toBe(200)
+    const connectorId = created.body.data.id as string
+    createdConnectorIds.push(connectorId)
+    try {
+      const first = await request(app).post(`/api/connectors/${connectorId}/sync`)
+        .set('Authorization', `Bearer ${adminToken}`).send({ mode: 'incremental' })
+      expect(first.body.data).toMatchObject({ fetched: 1, accepted: 1, rejected: 0 })
+      const snap1 = await db.query<{ quantity: number; version: number }>(
+        `SELECT sn.quantity,sn.version FROM snapshots sn JOIN batches b ON b.id=sn.batch_id WHERE b.code=? AND sn.business_date=?`, [lot, today])
+      expect(Number(snap1[0].quantity)).toBe(30)
+
+      // 同一事件编号载荷变化：应重新处理并覆盖为修正值
+      const updatedPayload = { ...basePayload, qty_on_hand: 52 }
+      const patched = await request(app).patch(`/api/connectors/${connectorId}`).set('Authorization', `Bearer ${adminToken}`).send({
+        config: { events: [{ eventId: `evt-upd-${suffix}`, objectType: 'inventory', payload: updatedPayload }] },
+      })
+      expect(patched.status).toBe(200)
+      const second = await request(app).post(`/api/connectors/${connectorId}/sync`)
+        .set('Authorization', `Bearer ${adminToken}`).send({ mode: 'full' })
+      expect(second.body.data).toMatchObject({ fetched: 1, accepted: 1, rejected: 0 })
+      const snap2 = await db.query<{ quantity: number; version: number }>(
+        `SELECT sn.quantity,sn.version FROM snapshots sn JOIN batches b ON b.id=sn.batch_id WHERE b.code=? AND sn.business_date=?`, [lot, today])
+      expect(Number(snap2[0].quantity)).toBe(52)
+      expect(Number(snap2[0].version)).toBeGreaterThan(Number(snap1[0].version))
+    } finally {
+      await db.execute('DELETE FROM snapshots WHERE batch_id IN (SELECT id FROM batches WHERE code=?)', [lot])
+      await db.execute('DELETE FROM batches WHERE code=?', [lot])
+    }
+  })
+
+  it('修改沙箱连接器映射后重新验收会按新映射重建样本并重新同步', async () => {
+    const list = await request(app).get('/api/connectors').set('Authorization', `Bearer ${adminToken}`)
+    const wms = (list.body.data as Array<{ id: string; vendor: string; name: string }>)
+      .find((item) => item.vendor === 'wms-a' && item.name.includes('仓储管理系统'))
+    expect(wms).toBeTruthy()
+    const mappingsBefore = await request(app).get(`/api/connectors/${wms!.id}/mappings`).set('Authorization', `Bearer ${adminToken}`)
+    const fields = (mappingsBefore.body.data.fieldMappings as Array<{ objectType: string; externalField: string; internalField: string; transform: string }>)
+      .filter((row) => row.objectType === 'inventory')
+    const values = (mappingsBefore.body.data.valueMappings as Array<{ objectType: string; fieldName: string; externalValue: string; internalValue: string }>)
+      .filter((row) => row.objectType === 'inventory')
+    const eventsBefore = (await db.query<{ config_json: string }>('SELECT config_json FROM connectors WHERE id=?', [wms!.id]))[0].config_json
+    const inventoryFields = fields.map((row) => ({
+      externalField: row.internalField === 'stockStatus' ? 'stock_state' : row.externalField,
+      internalField: row.internalField, transform: row.transform,
+    }))
+    try {
+      const saved = await request(app).put(`/api/connectors/${wms!.id}/mappings`).set('Authorization', `Bearer ${adminToken}`).send({
+        objectType: 'inventory', fieldMappings: inventoryFields,
+        valueMappings: values.map((row) => ({ fieldName: row.fieldName, externalValue: row.externalValue, internalValue: row.internalValue })),
+      })
+      expect(saved.status).toBe(200)
+      const verified = await request(app).post(`/api/connectors/${wms!.id}/verify`).set('Authorization', `Bearer ${adminToken}`).send({})
+      expect(verified.status).toBe(200)
+      expect(verified.body.data.passed).toBe(true)
+      const configAfter = JSON.parse((await db.query<{ config_json: string }>('SELECT config_json FROM connectors WHERE id=?', [wms!.id]))[0].config_json) as {
+        events?: Array<{ eventId: string; payload: Record<string, unknown> }>
+      }
+      expect(configAfter.events?.[0]?.payload).toHaveProperty('stock_state', '可售')
+      expect(configAfter.events?.[0]?.eventId).not.toBe((JSON.parse(eventsBefore).events?.[0]?.eventId) || '')
+    } finally {
+      await request(app).put(`/api/connectors/${wms!.id}/mappings`).set('Authorization', `Bearer ${adminToken}`).send({
+        objectType: 'inventory', fieldMappings: fields.map((row) => ({ externalField: row.externalField, internalField: row.internalField, transform: row.transform })),
+        valueMappings: values.map((row) => ({ fieldName: row.fieldName, externalValue: row.externalValue, internalValue: row.internalValue })),
+      })
+    }
+  }, 20000)
+
+  it('位置档案连接器缺少样本时可被 Agent 自动生成并通过验收', async () => {
+    const created = await request(app).post('/api/connectors').set('Authorization', `Bearer ${adminToken}`).send({
+      name: '位置档案沙箱测试', domain: 'device', vendor: 'device-new', protocol: 'api', environment: 'sandbox',
+    })
+    expect(created.status).toBe(200)
+    const connectorId = created.body.data.id as string
+    createdConnectorIds.push(connectorId)
+    const docFields = [
+      { rawName: 'code', label: '位置编码', type: 'string', required: true },
+      { rawName: 'name', label: '位置名称', type: 'string', required: true },
+      { rawName: 'type', label: '位置类型', type: 'string', required: true },
+      { rawName: 'org', label: '所属组织', type: 'string', required: true },
+      { rawName: 'status', label: '状态', type: 'string', required: true },
+    ].map((field) => ({ ...field, description: '', example: '', objectType: 'location' }))
+    const docRes = await request(app).put(`/api/connectors/${connectorId}/doc`).set('Authorization', `Bearer ${adminToken}`).send({
+      title: '位置档案接口', version: 'v1', fields: docFields, suggestedObjectType: 'location', endpoints: [], notes: [],
+    })
+    expect(docRes.status).toBe(200)
+    const put = await request(app).put(`/api/connectors/${connectorId}/mappings`).set('Authorization', `Bearer ${adminToken}`).send({
+      objectType: 'location',
+      fieldMappings: docFields.map((field) => ({ externalField: field.rawName, internalField: field.rawName, transform: 'direct' })),
+      valueMappings: [],
+    })
+    expect(put.status).toBe(200)
+    const verified = await request(app).post(`/api/connectors/${connectorId}/verify`).set('Authorization', `Bearer ${adminToken}`).send({})
+    expect(verified.body.data.passed).toBe(false)
+    const agent = await request(app).post(`/api/connectors/${connectorId}/verify/agent`).set('Authorization', `Bearer ${adminToken}`).send({})
+    expect(agent.status).toBe(200)
+    expect(agent.body.data.autoDone.some((item: string) => item.includes('沙箱样本'))).toBe(true)
+    expect(agent.body.data.result.passed, JSON.stringify(agent.body.data.result.issues)).toBe(true)
+    const sampleCode = `SBX-${connectorId.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase()}`
+    await db.execute('DELETE FROM locations WHERE tenant_id=? AND code=?', [tenantId, sampleCode])
+  }, 20000)
+
+  it('收货差异异常恢复复核接口与权限保护', async () => {
+    const list = await request(app).get('/api/receipt-exceptions?status=待复核').set('Authorization', `Bearer ${adminToken}`)
+    expect(list.status).toBe(200)
+    const pending = list.body.data as Array<{ id: string; status: string; locationName: string }>
+    expect(pending.length).toBeGreaterThan(0)
+    const target = pending[0]
+    const unauthorized = await request(app).post(`/api/receipt-exceptions/${target.id}/review`)
+      .set('Authorization', `Bearer ${await tokenFor('manager_li')}`).send({ decision: 'confirm' })
+    expect(unauthorized.status).toBe(403)
+    const approved = await request(app).post(`/api/receipt-exceptions/${target.id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`).send({ decision: 'confirm', note: '核对属实' })
+    expect(approved.status).toBe(200)
+    expect(approved.body.data.status).toBe('已复核')
+    const repeated = await request(app).post(`/api/receipt-exceptions/${target.id}/review`)
+      .set('Authorization', `Bearer ${adminToken}`).send({ decision: 'confirm' })
+    expect(repeated.status).toBe(409)
   })
 })

@@ -28,7 +28,8 @@ test('移动端 375：设置页与预案页无横向溢出，规划面板可用'
   await page.locator('.nav-toggle').click()
   await page.getByRole('button', { name: '系统设置', exact: true }).click()
   await expect(page.getByText('按你的方式')).toBeVisible()
-  await expect(page.getByRole('tab', { name: '位置档案' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '第三方系统对接', exact: true })).toBeVisible()
+  await expect(page.locator('.mac-settings')).toBeVisible()
   const settingsOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
   expect(settingsOverflow).toBeLessThanOrEqual(2)
 

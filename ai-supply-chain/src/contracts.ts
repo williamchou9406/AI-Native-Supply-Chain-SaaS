@@ -1,7 +1,7 @@
 /**
  * 前后端共享数据契约（第一阶段：前端工程化占位）
  * 对齐 PRD：领域模型厂商无关；所有演示数据 synthetic=true。
- * 后续阶段的 API 将按此契约实现，第一批数据源为表单/电子表格导入。
+ * 后续阶段的 API 将按此契约实现，数据源统一为系统自动生成的初始数据与第三方系统对接同步。
  */
 
 import type {AgentTaskCard, PlanView } from './types'
@@ -84,7 +84,7 @@ export interface ShipmentRecord {
   synthetic: boolean
 }
 
-/** 第一批数据入口：人工表单 / 电子表格导入批次 */
+/** 数据同步批次：第三方系统对接 / 系统初始化 */
 export interface ImportBatch {
   batchId: string
   sourceType: 'manual_form' | 'excel'

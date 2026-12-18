@@ -3,7 +3,7 @@ import { ChevronDown, Sparkles } from 'lucide-react'
 import { ErrorState, LoadingState, Notice, SegmentedTabs } from '../../components/ui'
 import { useAgentStore } from '../../store/agent'
 import {
-  downloadPlanningExport, getPlanningContext, getPlanningOverview, savePlanningParams,
+  getPlanningContext, getPlanningOverview, savePlanningParams,
   type PlanningContext, type PlanningOverview, type PlanningRisk,
 } from '../../api/planning'
 import BattlePlanView from './BattlePlanView'
@@ -57,23 +57,6 @@ export default function PlanningPanel({ industry, scene, onProbabilityChange }: 
       .catch((e) => setError(e instanceof Error ? e.message : '加载失败'))
       .finally(() => setLoading(false))
   }, [industry, phase, context, reloadKey, scene, onProbabilityChange])
-
-  const exportExcel = async () => {
-    try {
-      const { blob, filename } = await downloadPlanningExport(industry, { date: context?.date, phase, time: context?.time, scene: scene || undefined })
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = filename
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      URL.revokeObjectURL(url)
-      setNotice(`✓ 已导出节假日时段作战计划：${filename}`)
-    } catch (e) {
-      setNotice(`✗ 导出失败：${e instanceof Error ? e.message : '未知错误'}`)
-    }
-  }
 
   const sortedRisks = useMemo(
     () => [...(overview?.risks || [])].sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9)),
@@ -136,7 +119,6 @@ export default function PlanningPanel({ industry, scene, onProbabilityChange }: 
         </div>
         <div className="planning-head-actions">
           <span className="chip">场景概率 {overview.sceneProbability.score}% · {overview.sceneProbability.level}</span>
-          <button type="button" className="btn ghost" onClick={exportExcel}>导出表格</button>
         </div>
       </div>
 

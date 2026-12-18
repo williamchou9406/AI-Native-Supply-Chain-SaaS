@@ -40,16 +40,31 @@ for i in d[:3]: print(f'  - {i[\"title\"]}  level={i[\"level\"]}')
 "
 
 echo ""
-echo "===== 5. 人工数据录入（写入数据库） ====="
-EXPIRY_DATE=$(date -v+60d +%F 2>/dev/null || date -d '+60 days' +%F 2>/dev/null || echo 2027-12-31)
-curl -s -X POST "$BASE/api/ingest/manual" \
-  -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
-  -d "{\"type\":\"inventory\",\"values\":{\"snapshotDate\":\"$(date +%F)\",\"locationCode\":\"杭州龙翔桥店\",\"skuCode\":\"SKU-88213\",\"batchCode\":\"B-VERIFY\",\"expiryAt\":\"$EXPIRY_DATE\",\"qty\":50,\"unit\":\"件\",\"stockStatus\":\"可售\"}}" \
-  | python3 -c "
+echo "===== 5. 首批全量数据概况（系统自动生成） ====="
+curl -s "$BASE/api/foundation/summary" -H "Authorization: Bearer $TOKEN" | python3 -c "
 import sys,json
-b=json.load(sys.stdin)['data']['batch']
-print(f'批次 {b[\"batchId\"]}: 接收 {b[\"accepted\"]} / 隔离 {b[\"rejected\"]}')
+d=json.load(sys.stdin)['data']
+print('来源:',d['source'],'| 生成时间:',d.get('generatedAt') or '—')
+print('场地',d['counts']['locations'],'| 商品',d['counts']['skus'],'| 库存快照',d['counts']['snapshots'],'| 运单',d['counts']['shipments'])
 "
+
+echo ""
+echo "===== 5b. 对接验收（预置仓储沙箱连接器） ====="
+CONNECTOR_ID=$(curl -s "$BASE/api/connectors" -H "Authorization: Bearer $TOKEN" | python3 -c "
+import sys,json
+rows=json.load(sys.stdin)['data']
+hit=next((r for r in rows if r.get('name','').find('仓储管理系统')>=0), rows[0] if rows else None)
+print(hit['id'] if hit else '')
+")
+if [ -n "$CONNECTOR_ID" ]; then
+  curl -s -X POST "$BASE/api/connectors/$CONNECTOR_ID/verify" -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" -d '{}' | python3 -c "
+import sys,json
+d=json.load(sys.stdin)['data']
+print('验收结果:', '通过' if d['passed'] else '未通过', '| 步骤:', len(d['steps']), '| 问题:', len(d['issues']))
+"
+else
+  echo "暂无连接器，跳过验收"
+fi
 
 echo ""
 echo "===== 6. AI 对话（Mock，带来源与规则版本） ====="

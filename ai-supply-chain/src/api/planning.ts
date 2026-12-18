@@ -1,6 +1,5 @@
-import { api, getToken } from './client'
+import { api } from './client'
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:3001'
 
 export interface ShiftWindow { id: string; label: string; hours: string; traffic: number; focus: string; recommendedStaffRatio?: number }
 export interface HolidayPhase {
@@ -108,23 +107,6 @@ export function getPlanningOverview(industry: string, options: { date?: string; 
   if (options.time) qs.set('time', options.time)
   if (options.scene) qs.set('scene', options.scene)
   return api<PlanningOverview>(`/api/planning/overview?${qs.toString()}`)
-}
-
-export async function downloadPlanningExport(industry: string, options: { date?: string; phase?: string; time?: string; scene?: string } = {}): Promise<{ blob: Blob; filename: string }> {
-  const qs = new URLSearchParams({ industry })
-  if (options.date) qs.set('date', options.date)
-  if (options.phase) qs.set('phase', options.phase)
-  if (options.time) qs.set('time', options.time)
-  if (options.scene) qs.set('scene', options.scene)
-  const token = getToken()
-  const res = await fetch(`${API_BASE}/api/planning/export?${qs.toString()}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
-  if (!res.ok) throw new Error(`导出失败 (${res.status})`)
-  const blob = await res.blob()
-  const disposition = res.headers.get('Content-Disposition') || ''
-  const match = disposition.match(/filename="?([^";]+)"?/)
-  return { blob, filename: match?.[1] || `planning_${industry}.xlsx` }
 }
 
 export function getPlanningParams(industry: string) {

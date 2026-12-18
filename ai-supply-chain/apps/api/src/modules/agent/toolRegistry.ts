@@ -16,4 +16,3 @@ registerTool({ name: 'finance_report', risk: 'read', description: '查询财务�
 registerTool({ name: 'confirm_issue', risk: 'write', description: '确认预警方案并生成调拨任务' })
 registerTool({ name: 'advance_task', risk: 'write', description: '推进任务状态' })
 registerTool({ name: 'authorize_plan', risk: 'write', description: '一次性授权任务清单' })
-registerTool({ name: 'manual_ingest', risk: 'write', description: '录入人工数据' })

@@ -6,7 +6,6 @@ import { requestLogger } from './middleware/logger'
 import { rateLimit } from './middleware/rateLimit'
 import { notFound, errorHandler } from './middleware/error'
 import { authRouter } from './routes/auth'
-import { ingestRouter } from './routes/ingest'
 import { issuesRouter } from './routes/issues'
 import { tasksRouter } from './routes/tasks'
 import { shipmentsRouter } from './routes/shipments'
@@ -24,7 +23,9 @@ import { orgHierarchyRouter } from './routes/orgHierarchy'
 import { connectorsRouter } from './routes/connectors'
 import { recheckRouter } from './routes/recheck'
 import { planningRouter } from './routes/planning'
-import { exportRouter } from './routes/export'
+import { portalRouter } from './routes/portal'
+import { foundationRouter } from './routes/foundation'
+import { receiptExceptionsRouter } from './routes/receiptExceptions'
 
 export function createApp() {
   const app = express()
@@ -37,7 +38,6 @@ export function createApp() {
 
   app.get('/health', (_req, res) => res.json({ status: 'ok', driver: config.dbDriver, aiMode: config.aiMode }))
   app.use('/api/auth', authRouter)
-  app.use('/api/ingest', ingestRouter)
   app.use('/api/issues', issuesRouter)
   app.use('/api/tasks', tasksRouter)
   app.use('/api/shipments', shipmentsRouter)
@@ -55,7 +55,9 @@ export function createApp() {
   app.use('/api/connectors', connectorsRouter)
   app.use('/api/recheck', recheckRouter)
   app.use('/api/planning', planningRouter)
-  app.use('/api/export', exportRouter)
+  app.use('/api/portal', portalRouter)
+  app.use('/api/foundation', foundationRouter)
+  app.use('/api/receipt-exceptions', receiptExceptionsRouter)
 
   app.use(notFound)
   app.use(errorHandler)

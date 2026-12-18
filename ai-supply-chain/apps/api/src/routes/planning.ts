@@ -3,7 +3,6 @@ import { ok, fail } from '../http'
 import { authMiddleware } from '../middleware/auth'
 import { buildPlanningContext } from '../modules/planning/context'
 import { buildPlanningOverview, getPlanningParamsView, savePlanningParams } from '../modules/planning/planningService'
-import { buildPlanningExportWorkbook } from '../modules/export/excelExport'
 
 export const planningRouter = Router()
 planningRouter.use(authMiddleware)
@@ -26,22 +25,6 @@ planningRouter.get('/overview', async (req, res) => {
     scene: queryText(req.query.scene),
   })
   ok(res, overview)
-})
-
-planningRouter.get('/export', async (req, res) => {
-  const overview = await buildPlanningOverview(req.user!, {
-    industry: queryText(req.query.industry),
-    date: queryText(req.query.date),
-    phase: queryText(req.query.phase),
-    time: queryText(req.query.time),
-    scene: queryText(req.query.scene),
-  })
-  const buffer = buildPlanningExportWorkbook(overview)
-  const filename = `planning_${overview.industry.id}_${overview.date}.xlsx`
-  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
-  res.setHeader('Content-Length', String(buffer.length))
-  res.send(buffer)
 })
 
 planningRouter.get('/params', async (req, res) => {

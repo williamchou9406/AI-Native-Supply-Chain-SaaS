@@ -200,10 +200,15 @@ function isoDate(offsetDays: number): string {
 function id() { return crypto.randomUUID() }
 
 /** 幂等初始化 10 个连锁业态的模拟数据；按业态补齐缺失数据。 */
-export async function seedPlanningSimulation(): Promise<number> {
-  const tenantRows = await db.query<{ id: string }>('SELECT id FROM tenants ORDER BY created_at LIMIT 1')
+export async function seedPlanningSimulation(options: { force?: boolean; tenantId?: string } = {}): Promise<number> {
+  const tenantRows = options.tenantId
+    ? await db.query<{ id: string }>('SELECT id FROM tenants WHERE id=? LIMIT 1', [options.tenantId])
+    : await db.query<{ id: string }>('SELECT id FROM tenants ORDER BY created_at LIMIT 1')
   if (!tenantRows.length) return 0
   const tenantId = tenantRows[0].id
+  if (options.force) {
+    await db.execute("DELETE FROM org_seed_state WHERE tenant_id=? AND kind='p4-sim-v2'", [tenantId])
+  }
   const marker = await db.query("SELECT tenant_id FROM org_seed_state WHERE tenant_id=? AND kind='p4-sim-v2'", [tenantId])
   if (marker.length) return 0
   const existingIndustryRows = await db.query<{ industry: string }>(

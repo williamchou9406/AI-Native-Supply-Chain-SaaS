@@ -267,7 +267,7 @@ test('系统设置：五层结构、清理与深色数字人弹窗可读', async
   for (const pair of pairHeights) expect(Math.abs(pair[0] - pair[1])).toBeLessThanOrEqual(1)
   await expect(page.getByRole('heading', { name: '数字人助理', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '第三方系统对接', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '数据底座', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '数据底座 · 对接验收', exact: true })).toBeVisible()
   await expect(page.locator('#settings-layer-display')).toBeVisible()
 
   await page.locator('.theme-toggle').click()

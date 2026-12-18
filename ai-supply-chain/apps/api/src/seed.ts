@@ -1,6 +1,7 @@
 import { db } from './db'
 import { config } from './config'
 import { seedPlanningSimulation } from './modules/planning/simulationSeed'
+import { seedSandboxConnectors } from './modules/connectors/seedConnectors'
 
 function id() { return crypto.randomUUID() }
 
@@ -41,6 +42,20 @@ export async function seed() {
   }
   await seedFinanceFacts()
   await seedPlanningSimulation()
+  const tenants = await db.query<{ id: string }>('SELECT id FROM tenants ORDER BY created_at LIMIT 1')
+  if (tenants.length) {
+    await markInitialData(tenants[0].id)
+    await seedSandboxConnectors(tenants[0].id)
+  }
+}
+
+export async function markInitialData(tenantId: string): Promise<void> {
+  const now = new Date().toISOString()
+  await db.execute(
+    `INSERT INTO org_seed_state(tenant_id,kind,created_at) VALUES(?,?,?)
+     ON CONFLICT(tenant_id,kind) DO UPDATE SET created_at=excluded.created_at`,
+    [tenantId, 'initial-data', now],
+  )
 }
 
 async function migrateLegacyScopes() {
@@ -54,10 +69,10 @@ async function migrateLegacyScopes() {
   }
 }
 
-async function ensureAccounts() {
+async function ensureAccounts(targetTenantId?: string) {
   const bcrypt = await import('bcryptjs')
   const tenantRows = await db.query('SELECT id FROM tenants LIMIT 1')
-  const tenantId = tenantRows[0].id as string
+  const tenantId = targetTenantId || (tenantRows[0].id as string)
   const accounts = [
     ['admin', '系统管理员', '系统管理员', '全租户 · 连接器 / 映射 / 权限 / 审计', SEED_PASSWORDS[0]],
     ['user', '普通用户', '店长', '杭州龙翔桥店 · 只读分析 + 本店调货申请', SEED_PASSWORDS[1]],
@@ -88,6 +103,14 @@ async function seedFullDatabase() {
       [id(), tenantId, username, name, role, scope, bcrypt.default.hashSync(pwd, 10), new Date().toISOString()])
   }
 
+  await seedInitialBusinessData(tenantId)
+  await ensureAccounts(tenantId)
+  await db.execute("UPDATE users SET amount_permission=1 WHERE role IN ('城市经理','供应链计划','系统管理员')")
+  console.log(`Seed 完成：租户 ${tenantId}，${users.length} 用户，6 场地，5 SKU，3 预警，3 运单`)
+}
+
+/** 为指定租户生成第一批全量初始业务数据（位置、商品、批次、库存、预警与运单）。 */
+export async function seedInitialBusinessData(tenantId: string): Promise<{ locations: number; skus: number; issues: number; shipments: number }> {
   const locations = [
     ['杭州龙翔桥店', 'store'], ['宁波鼓楼店', 'store'], ['深圳南山店', 'store'],
     ['杭州仓甲', 'warehouse'], ['华东仓', 'warehouse'], ['前置仓·城东', 'front'],
@@ -200,12 +223,10 @@ async function seedFullDatabase() {
     ]), 1, 'supermarket'])
   }
 
-  await ensureAccounts()
-  await db.execute("UPDATE users SET amount_permission=1 WHERE role IN ('城市经理','供应链计划','系统管理员')")
-  console.log(`Seed 完成：租户 ${tenantId}，${users.length} 用户，${locations.length} 场地，${skus.length} SKU，${issues.length} 预警，${shipments.length} 运单`)
+  return { locations: locations.length, skus: skus.length, issues: issues.length, shipments: shipments.length }
 }
 
-async function seedFinanceFacts() {
+export async function seedFinanceFacts() {
   const tenants = await db.query('SELECT id FROM tenants')
   const base = Date.now()
   const day = 24 * 60 * 60 * 1000

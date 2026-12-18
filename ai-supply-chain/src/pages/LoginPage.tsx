@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useUIStore, type UserRole } from '../store/ui'
 import { api, setToken } from '../api/client'
+import { usePortalBranding } from '../features/settings/usePortalBranding'
+import { resolveBrandColors } from '../features/settings/brandPalettes'
 
 interface LoginResponse { token: string; user: {
   id: string; name: string; role: string; scope: string; tenantId?: string; amountPermission: boolean
@@ -33,6 +35,7 @@ export default function LoginPage() {
   const [inviteCode, setInviteCode] = useState('')
   const showDemoAccounts = !import.meta.env.PROD
   const login = useUIStore((s) => s.login)
+  const branding = usePortalBranding()
 
   const doLogin = () => {
     if (loading) return
@@ -81,13 +84,26 @@ export default function LoginPage() {
     setSsoHint(`${provider} 企业身份登录需管理员完成 办公系统 / 对象存储 对接配置后启用。当前演示环境请使用下方账号密码登录。`)
   }
 
+  const brandColor = /^#[0-9a-fA-F]{6}$/.test(branding.brandColor || '') ? branding.brandColor : '#6A5BD8'
+  const palette = resolveBrandColors(branding.brandPalette, branding.customPalette)
+  const customTone = branding.loginStyle === 'custom' ? ` tone-${branding.customStyle?.tone || 'dark'}` : ''
+  const customAngle = `${branding.customStyle?.angle ?? 150}deg`
+  const logoMark = branding.logoMark || branding.brandName.slice(0, 1) || '链'
+  const tagline = branding.tagline || '供应链的事，智能先想到，你来决定。'
   return (
-    <div className="login-page">
+    <div
+      className={`login-page style-${branding.loginStyle || 'classic'}${customTone}`}
+      style={{ ['--brand-accent' as string]: brandColor, ['--brand-accent2' as string]: palette.colors[1], ['--brand-accent3' as string]: palette.colors[2], ['--brand-angle' as string]: customAngle } as React.CSSProperties}
+    >
       <div className="login-left">
         <span className="orb a" /><span className="orb b" />
         <div className="login-brand">
-          <span className="tag">智能供应链 · 供应链与门店操作系统</span>
-          <h1>供应链的事，<br /><em>智能先想到，</em><br />你来决定。</h1>
+          <span className="tag">{branding.brandName} · 供应链与门店操作系统</span>
+          {branding.tagline && branding.tagline !== '供应链的事，智能先想到，你来决定。' ? (
+            <h1>{tagline}</h1>
+          ) : (
+            <h1>供应链的事，<br /><em>智能先想到，</em><br />你来决定。</h1>
+          )}
           <p>商超、汽车门店、餐饮连锁、洗衣店、便利店、药店、生鲜店……凡有「供应链 + 门店」的场景皆可使用。以人为核心、以场为空间、以货为对象，智能主动巡检、提前预警、带好方案，让每一次调货都有据可依、有人负责、有迹可循。</p>
           <div className="values">
             <div className="value"><b>看得见</b><span>人场货全景可视</span></div>
@@ -99,7 +115,13 @@ export default function LoginPage() {
 
       <div className="login-right">
         <div className="login-card">
-          <div className="logo" />
+          <div className={`logo ${branding.logoImage ? 'has-image' : ''}`} style={{ background: branding.logoImage ? 'transparent' : brandColor }}>
+            {branding.logoImage ? <img src={branding.logoImage} alt={`${branding.brandName} Logo`} /> : <span>{logoMark}</span>}
+          </div>
+          {branding.fromOss && (
+            <div className="login-portal-entry" role="status">由企业门户 / 对象存储入口进入 · {branding.brandName}</div>
+          )}
+          <div className="login-brand-name">{branding.brandName}</div>
           <h2>{tab === 'login' ? '欢迎回来' : '创建账号'}</h2>
           <div className="sub">{tab === 'login' ? '登录以继续你的供应链工作台' : '注册普通用户账号，开始使用系统'}</div>
           <div className="tabs" role="tablist" aria-label="登录或注册">
@@ -159,7 +181,7 @@ export default function LoginPage() {
         </div>
       </div>
 
-      <div className="login-copyright">© 2026 智能供应链 · 企业版权所有</div>
+      <div className="login-copyright">© 2026 {branding.brandName} · 企业版权所有</div>
     </div>
   )
 }

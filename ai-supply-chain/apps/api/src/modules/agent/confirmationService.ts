@@ -25,7 +25,7 @@ export interface ConfirmationPayload {
   title: string
   message: string
   argsSummary: string
-  action: 'confirm_issue' | 'advance_task' | 'authorize_plan' | 'manual_ingest' | 'hierarchy_equal_confirm'
+  action: 'confirm_issue' | 'advance_task' | 'authorize_plan' | 'hierarchy_equal_confirm'
   stage?: ConfirmationStage
   data: Record<string, unknown>
   checklist?: ConfirmationChecklistItem[]

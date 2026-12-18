@@ -66,7 +66,7 @@ export default function ExpiryPage() {
             <div className="card">
               <EmptyState
                 title={`当前权限范围内 ${days} 天内没有临期批次`}
-                desc="可调整到期窗口，或先通过数据录入/电子表格导入批次与效期信息。"
+                desc="可调整到期窗口，或等待第三方系统对接同步批次与效期信息。"
                 action={<button type="button" className="chip ai" onClick={() => openWithPrompt('临期批次有哪些', '查看临期批次')}>让智能助理核查</button>}
               />
             </div>
