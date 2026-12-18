@@ -4,6 +4,8 @@ import { extractMemories } from '../memory/memoryExtractionService'
 import { promoteMemories } from '../memory/memoryPromotionService'
 import { analyzeBehaviorPatterns } from '../memory/behaviorAnalysisService'
 import { buildFullScan, saveReport } from '../analytics/reportService'
+import { runFullSyncAndRecheckAll, runIncrementalSyncAll } from '../connectors/syncService'
+import { cleanupAuditRecords } from '../audit/auditService'
 import type { AuthUser } from '../../middleware/auth'
 
 interface Job { name: string; cron: string; run: () => Promise<number> }
@@ -21,6 +23,14 @@ const jobs: Job[] = [
     }
     const report = await buildFullScan(actor)
     await saveReport(actor, 'fullScan', report as unknown as Record<string, unknown>)
+    return 1
+  } },
+  // P1-C 数据底座：每分钟增量同步（游标 + 事件 ID 幂等）与每日 01:00 全量同步/复核（差异入人工确认队列）
+  { name: 'syncIncremental', cron: config.syncIncrementalCron, run: async () => runIncrementalSyncAll() },
+  { name: 'fullRecheck', cron: config.fullRecheckCron, run: async () => runFullSyncAndRecheckAll() },
+  // 审计留存 90 天：每日清理过期审计记录
+  { name: 'auditRetention', cron: config.auditRetentionCron, run: async () => {
+    await cleanupAuditRecords(config.auditRetentionDays)
     return 1
   } },
 ]

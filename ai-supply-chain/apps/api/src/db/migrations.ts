@@ -47,6 +47,87 @@ const MIGRATIONS: string[] = [
   // 登录账号全局唯一：先清理历史重复（保留最早创建的），再建唯一索引，杜绝检查-再插入竞争。
   "DELETE FROM users WHERE username IS NOT NULL AND id NOT IN (SELECT MIN(id) FROM users WHERE username IS NOT NULL GROUP BY username)",
   'CREATE UNIQUE INDEX IF NOT EXISTS uq_users_username ON users(username)',
+
+  // ---- P1-A 数据底座：F0 位置档案 ----
+  'ALTER TABLE locations ADD COLUMN code TEXT',
+  "ALTER TABLE locations ADD COLUMN org_name TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE locations ADD COLUMN temp_zones TEXT NOT NULL DEFAULT '[]'",
+  'ALTER TABLE locations ADD COLUMN area REAL',
+  "ALTER TABLE locations ADD COLUMN status TEXT NOT NULL DEFAULT '启用'",
+  'CREATE UNIQUE INDEX IF NOT EXISTS uq_locations_tenant_code ON locations(tenant_id, code)',
+  // ---- P1-A 数据底座：F1 商品主数据 ----
+  'ALTER TABLE skus ADD COLUMN barcode TEXT',
+  "ALTER TABLE skus ADD COLUMN category TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE skus ADD COLUMN brand TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE skus ADD COLUMN purchase_unit TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE skus ADD COLUMN storage_unit TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE skus ADD COLUMN sales_unit TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE skus ADD COLUMN conversion TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE skus ADD COLUMN shelf_life_days INTEGER',
+  "ALTER TABLE skus ADD COLUMN temp_zone TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE skus ADD COLUMN supplier_name TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE skus ADD COLUMN status TEXT NOT NULL DEFAULT '启用'",
+  'CREATE UNIQUE INDEX IF NOT EXISTS uq_skus_tenant_code ON skus(tenant_id, code)',
+  'CREATE UNIQUE INDEX IF NOT EXISTS uq_skus_tenant_barcode ON skus(tenant_id, barcode)',
+  // ---- P1-A 数据底座：批次 / 库存快照 / 销售事实 ----
+  'ALTER TABLE batches ADD COLUMN produced_at TEXT',
+  "ALTER TABLE batches ADD COLUMN status TEXT NOT NULL DEFAULT '启用'",
+  'CREATE UNIQUE INDEX IF NOT EXISTS uq_batches_sku_code ON batches(sku_id, code)',
+  "ALTER TABLE snapshots ADD COLUMN stock_status TEXT NOT NULL DEFAULT '可售'",
+  "ALTER TABLE snapshots ADD COLUMN bin_location TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE snapshots ADD COLUMN unit TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE snapshots ADD COLUMN import_batch_id TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE snapshots ADD COLUMN business_date TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE snapshots ADD COLUMN version INTEGER NOT NULL DEFAULT 1',
+  'CREATE INDEX IF NOT EXISTS idx_snapshots_biz ON snapshots(location_id, sku_id, business_date)',
+  "ALTER TABLE sales_facts ADD COLUMN record_type TEXT NOT NULL DEFAULT '销售'",
+  "ALTER TABLE sales_facts ADD COLUMN unit TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE sales_facts ADD COLUMN version INTEGER NOT NULL DEFAULT 1',
+  "ALTER TABLE sales_facts ADD COLUMN import_batch_id TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE sales_facts ADD COLUMN business_date TEXT NOT NULL DEFAULT ''",
+  'CREATE INDEX IF NOT EXISTS idx_sales_facts_biz ON sales_facts(tenant_id, location_id, sku_id, business_date, record_type)',
+  // ---- P1-A 数据底座：导入批次溯源字段 ----
+  "ALTER TABLE import_batches ADD COLUMN template_type TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE import_batches ADD COLUMN operator_id TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE import_batches ADD COLUMN operator_name TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE import_batches ADD COLUMN file_name TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE import_batches ADD COLUMN file_hash TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE import_batches ADD COLUMN status TEXT NOT NULL DEFAULT 'accepted'",
+  "ALTER TABLE import_batches ADD COLUMN notice TEXT NOT NULL DEFAULT ''",
+
+  // ---- P2 用户权限：品类范围与字段级敏感数据 ----
+  "ALTER TABLE role_permissions ADD COLUMN category_scope TEXT NOT NULL DEFAULT '[]'",
+  "ALTER TABLE node_assignees ADD COLUMN category_scope TEXT NOT NULL DEFAULT '[]'",
+  'ALTER TABLE skus ADD COLUMN purchase_cost REAL',
+  'ALTER TABLE skus ADD COLUMN supplier_quote REAL',
+  'ALTER TABLE skus ADD COLUMN contract_price REAL',
+  // 演示数据：为既有种子 SKU 补齐合成成本/报价/合同价，用于字段级权限验证（synthetic 演示值）
+  'UPDATE skus SET purchase_cost=COALESCE(purchase_cost, 12.5), supplier_quote=COALESCE(supplier_quote, 14.0), contract_price=COALESCE(contract_price, 15.0)',
+
+  // ---- P4 人-场-货：业态、人员编制与节日时段模拟数据 ----
+  "ALTER TABLE locations ADD COLUMN industry TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE locations ADD COLUMN staff_count INTEGER NOT NULL DEFAULT 0',
+  "ALTER TABLE skus ADD COLUMN industry TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE shipments ADD COLUMN industry TEXT NOT NULL DEFAULT ''",
+  "UPDATE locations SET industry='supermarket', staff_count=CASE WHEN type='store' THEN 8 ELSE 12 END WHERE industry=''",
+  "UPDATE skus SET industry='supermarket' WHERE industry=''",
+  "UPDATE shipments SET industry='supermarket' WHERE industry=''",
+  // P4 依据泛化为通用节假日时段：清理模拟数据中的具体节日名称（仅作用于 SIM- 模拟记录）
+  "UPDATE skus SET name=REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(name,'圣诞',''),'跨年',''),'元旦',''),'节日',''),'热红酒','热饮') WHERE code LIKE 'SIM-%'",
+  "UPDATE skus SET category='时段套餐' WHERE code LIKE 'SIM-%' AND category='节日套餐'",
+  "UPDATE shipments SET sku=REPLACE(REPLACE(REPLACE(sku,'圣诞',''),'跨年',''),'元旦','') WHERE code LIKE 'SIM-%'",
+  // 内容页改版：多商品运单 items JSON（兼容旧运单自动回退单商品）
+  "ALTER TABLE shipments ADD COLUMN items TEXT NOT NULL DEFAULT '[]'",
+  // 数据一致性修复：历史业务日期回填、仓库范围文案迁移与旧种子商品主数据补全（保证标准导出可直接回导）
+  "UPDATE snapshots SET business_date=substr(captured_at,1,10) WHERE (business_date IS NULL OR business_date='') AND captured_at IS NOT NULL AND captured_at<>''",
+  "UPDATE sales_facts SET business_date=substr(occurred_at,1,10) WHERE (business_date IS NULL OR business_date='') AND occurred_at IS NOT NULL AND occurred_at<>''",
+  "UPDATE users SET scope=REPLACE(scope,'杭州仓 A','杭州仓甲') WHERE scope LIKE '%杭州仓 A%'",
+  "UPDATE skus SET category='其他' WHERE category IS NULL OR category=''",
+  "UPDATE skus SET temp_zone='常温' WHERE temp_zone IS NULL OR temp_zone=''",
+  "UPDATE skus SET purchase_unit=COALESCE(NULLIF(unit,''),'件') WHERE purchase_unit IS NULL OR purchase_unit=''",
+  "UPDATE skus SET storage_unit=COALESCE(NULLIF(unit,''),'件') WHERE storage_unit IS NULL OR storage_unit=''",
+  "UPDATE skus SET sales_unit=COALESCE(NULLIF(unit,''),'件') WHERE sales_unit IS NULL OR sales_unit=''",
+  "UPDATE skus SET conversion='1 ' || COALESCE(NULLIF(purchase_unit,''),'件') || '=1 ' || COALESCE(NULLIF(sales_unit,''),'件') WHERE conversion IS NULL OR conversion=''",
 ]
 
 function isAlreadyApplied(error: unknown) {

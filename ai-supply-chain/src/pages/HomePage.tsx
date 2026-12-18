@@ -11,7 +11,7 @@ import { Bot } from 'lucide-react'
 export default function HomePage() {
   const [showGuide, setShowGuide] = useState(false)
   const currentUser = useUIStore((s) => s.currentUser)
-  const bootstrapAgent = useAgentStore((s) => s.bootstrap)
+  const bootstrapAgent= useAgentStore((s) => s.bootstrap)
 
   useEffect(() => {
     if (!currentUser) return
@@ -30,12 +30,12 @@ export default function HomePage() {
         </div>
       </div>
 
-      <Win url="app.supply-ai.cn / home · AI Native 工作台">
+      <Win url="app.supply-ai.cn / home · 原生智能工作台">
         <div className="home-body">
           <div className="home-content home-layers">
             <IdentityLayer user={currentUser} />
 
-            <section className="home-layer agent-layer" aria-label="Agent 贴身助理层">
+            <section className="home-layer agent-layer" aria-label="智能助理贴身助理层">
               <div className="layer-head">
                 <span className="layer-index">02</span>
                 <div className="layer-title">

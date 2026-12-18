@@ -2,6 +2,7 @@ import type { KeyboardEvent, MouseEvent } from 'react'
 import { ArrowUpRight, Check, Loader2, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react'
 import { useAgentStore } from '../../store/agent'
 import type { AgentTaskCard, TaskCardPriority } from '../../types'
+import { priorityLabel } from '../../utils/labels'
 
 const priorityOrder: Record<TaskCardPriority, number> = { urgent: 0, high: 1, mid: 2, low: 3 }
 
@@ -13,7 +14,7 @@ const statusLabel: Record<AgentTaskCard['status'], string> = {
   failed: '重试',
 }
 
-export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
+export default function TaskCardList({ cards }: { cards:AgentTaskCard[] }) {
   const runTaskCard = useAgentStore((s) => s.runTaskCard)
   const retryTaskCard = useAgentStore((s) => s.retryTaskCard)
   const confirm = useAgentStore((s) => s.confirm)
@@ -23,12 +24,12 @@ export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
   const high = sorted.filter((c) => c.priority === 'high').length
   const done = sorted.filter((c) => c.status === 'done').length
 
-  const handleCardClick = (card: AgentTaskCard) => {
+  const handleCardClick = (card:AgentTaskCard) => {
     if (thinking || card.status === 'running' || card.status === 'awaiting_confirm' || card.status === 'done') return
     runTaskCard(card)
   }
 
-  const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>, card: AgentTaskCard) => {
+  const handleCardKeyDown = (event: KeyboardEvent<HTMLDivElement>, card:AgentTaskCard) => {
     if (event.key !== 'Enter' && event.key !== ' ') return
     // 焦点在卡片内嵌按钮上时交给按钮自身处理，避免拦截其 Enter/Space。
     if (event.target !== event.currentTarget) return
@@ -36,7 +37,7 @@ export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
     handleCardClick(card)
   }
 
-  const handleConfirm = (event: MouseEvent<HTMLButtonElement>, card: AgentTaskCard) => {
+  const handleConfirm = (event: MouseEvent<HTMLButtonElement>, card:AgentTaskCard) => {
     event.stopPropagation()
     if (card.confirmationId) confirm(card.confirmationId)
     else retryTaskCard(card)
@@ -63,11 +64,11 @@ export default function TaskCardList({ cards }: { cards: AgentTaskCard[] }) {
               className={`task-card priority-${card.priority} status-${card.status} ${interactive ? '' : 'static'}`}
               onClick={() => handleCardClick(card)}
               onKeyDown={(event) => handleCardKeyDown(event, card)}
-              aria-label={`${card.priorityLabel} ${card.title}，${statusLabel[card.status]}`}
+              aria-label={`${priorityLabel(card.priorityLabel)} ${card.title}，${statusLabel[card.status]}`}
             >
               <div className="task-card-top">
                 <span className="task-order">{String(index + 1).padStart(2, '0')}</span>
-                <span className={`task-priority ${card.priority}`}>{card.priorityLabel}</span>
+                <span className={`task-priority ${card.priority}`}>{priorityLabel(card.priorityLabel)}</span>
                 <span className="task-status">{statusLabel[card.status]}</span>
               </div>
               <b className="task-title">{card.title}</b>

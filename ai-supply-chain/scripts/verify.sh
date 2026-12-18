@@ -41,9 +41,10 @@ for i in d[:3]: print(f'  - {i[\"title\"]}  level={i[\"level\"]}')
 
 echo ""
 echo "===== 5. 人工数据录入（写入数据库） ====="
+EXPIRY_DATE=$(date -v+60d +%F 2>/dev/null || date -d '+60 days' +%F 2>/dev/null || echo 2027-12-31)
 curl -s -X POST "$BASE/api/ingest/manual" \
   -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
-  -d '{"type":"inventory_snapshot","values":{"capturedAt":"2026-12-15","location":"杭州龙翔桥店","sku":"SKU-88213","qty":50}}' \
+  -d "{\"type\":\"inventory\",\"values\":{\"snapshotDate\":\"$(date +%F)\",\"locationCode\":\"杭州龙翔桥店\",\"skuCode\":\"SKU-88213\",\"batchCode\":\"B-VERIFY\",\"expiryAt\":\"$EXPIRY_DATE\",\"qty\":50,\"unit\":\"件\",\"stockStatus\":\"可售\"}}" \
   | python3 -c "
 import sys,json
 b=json.load(sys.stdin)['data']['batch']

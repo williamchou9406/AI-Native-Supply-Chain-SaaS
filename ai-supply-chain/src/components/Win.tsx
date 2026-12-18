@@ -39,13 +39,20 @@ export function SectionHead({ kicker, title, desc, swatches, active, extra }: Se
   )
 }
 
-export function Kpi({ label, value, desc, color }: { label: string; value: string; desc: string; color?: string }) {
-  return (
-    <div className="kpi">
+export function Kpi({ label, value, desc, color, onClick, hint }: {
+  label: string; value: string; desc: string; color?: string; onClick?: () => void; hint?: string
+}) {
+  const content = (
+    <>
       <div className="kl">{label}</div>
       <div className="kv" style={color ? { color } : undefined}>{value}</div>
       <div className="kd">{desc}</div>
       <div className="spark">✦</div>
-    </div>
+    </>
   )
+  return onClick ? (
+    <button type="button" className="kpi kpi-clickable" onClick={onClick} title={hint} aria-label={`${label}：${value}，${desc}${hint ? `，${hint}` : ''}`}>
+      {content}
+    </button>
+  ) : <div className="kpi" title={hint}>{content}</div>
 }

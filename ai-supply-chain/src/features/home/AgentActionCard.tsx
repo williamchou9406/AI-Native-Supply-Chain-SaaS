@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
-import type { AgentMessage, ScreenId } from '../../types'
+import type {AgentMessage, ScreenId } from '../../types'
 import type { ConfirmOptions } from '../../api/client'
 import { useUIStore } from '../../store/ui'
 import { useAgentStore } from '../../store/agent'
 
 interface Props {
-  message: AgentMessage
+  message:AgentMessage
   onConfirm: (id: string, options?: ConfirmOptions) => void
   confirming?: boolean
   onAdjust?: (planId: string, label: string) => void
@@ -24,6 +24,7 @@ function cleanResult(result?: string) {
 export function AgentActionCard({ message, onConfirm, confirming, onAdjust }: Props) {
   const setScreen = useUIStore((s) => s.setScreen)
   const pendingId = useAgentStore((s) => s.pendingConfirmation?.id)
+  const resolvePlanStep = useAgentStore((s) => s.resolvePlanStep)
   const checklist = message.confirmation?.checklist
   const stage = message.confirmation?.stage || 'plan'
   const [choices, setChoices] = useState<Record<string, boolean>>({})
@@ -31,6 +32,8 @@ export function AgentActionCard({ message, onConfirm, confirming, onAdjust }: Pr
   const [showReasoning, setShowReasoning] = useState(false)
   const [showAllItems, setShowAllItems] = useState(false)
   const [editingParams, setEditingParams] = useState(false)
+  const [editingStep, setEditingStep] = useState<string | null>(null)
+  const [stepDrafts, setStepDrafts] = useState<Record<string, string>>({})
 
   useEffect(() => {
     setChoices(Object.fromEntries((checklist || []).map((item) => [item.id, item.accepted])))
@@ -60,30 +63,75 @@ export function AgentActionCard({ message, onConfirm, confirming, onAdjust }: Pr
         return (
           <div key={plan.planId} className="plan-block">
             <div className="plan-title">{plan.scenario} <span className="chip">{planStatusLabel[plan.status] || plan.status}</span></div>
-            {visibleItems.map((item) => (
-              <div key={item.id} className="plan-item">
-                <div className="plan-item-head">
-                  <span>{item.title}</span>
-                  <span className="plan-progress">{item.progress}%</span>
-                </div>
-                <div className="plan-progress-track" role="progressbar" aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}>
-                  <i className={item.status} style={{ width: `${item.progress}%` }} />
-                </div>
-                <small>{item.status === 'manual_required' ? '需人工处理' : cleanResult(item.result)}</small>
-                {showAllItems && (item.currentValue || item.suggestion || item.evidence) && (
-                  <div className="plan-evidence">
-                    {item.currentValue && <span>当前：{item.currentValue}</span>}
-                    {item.suggestion && <span>建议：{item.suggestion}</span>}
-                    {item.evidence && <span>依据：{item.evidence}</span>}
+            {visibleItems.map((item) => {
+              const isManual = item.status === 'manual_required'
+              const reviewValue = item.suggestion || item.currentValue || cleanResult(item.result) || '请确认该事项'
+              const isEditingStep = editingStep === item.id
+              return (
+                <div key={item.id} className={`plan-item ${isManual ? 'plan-item-manual' : ''}`}>
+                  <div className="plan-item-head">
+                    <span>{item.title}</span>
+                    <span className="plan-progress">{item.progress}%</span>
                   </div>
-                )}
-                {item.screen && (
-                  <button type="button" className="plan-nav-btn" onClick={() => setScreen(item.screen as ScreenId)}>
-                    {item.navLabel || '前往处理'} <ArrowUpRight size={12} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            ))}
+                  <div className="plan-progress-track" role="progressbar" aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}>
+                    <i className={item.status} style={{ width: `${item.progress}%` }} />
+                  </div>
+                  {!isManual && <small>{cleanResult(item.result)}</small>}
+                  {isManual && (
+                    <div className="manual-review-card" aria-label={`待你确认：${item.title}`}>
+                      <div className="manual-review-head"><b>待你确认</b><span>智能助理已备好执行方案，你确认后我继续执行并汇报结果</span></div>
+                      <div className="manual-review-info"><span>建议</span><p>{reviewValue}</p></div>
+                      {item.result && item.result !== reviewValue && <div className="manual-review-info"><span>说明</span><p>{cleanResult(item.result)}</p></div>}
+                      {item.currentValue && <div className="manual-review-info"><span>当前</span><p>{item.currentValue}</p></div>}
+                      {item.evidence && <div className="manual-review-info"><span>依据</span><p>{item.evidence}</p></div>}
+                      {isEditingStep ? (
+                        <div className="manual-review-edit">
+                          <label htmlFor={`step-edit-${item.id}`}>告诉智能助理你的调整（如数量、范围、执行方式）</label>
+                          <textarea
+                            id={`step-edit-${item.id}`}
+                            value={stepDrafts[item.id] ?? reviewValue}
+                            onChange={(event) => setStepDrafts((prev) => ({ ...prev, [item.id]: event.target.value }))}
+                            rows={2}
+                          />
+                          <div className="manual-review-actions">
+                            <button type="button" className="btn primary" disabled={confirming}
+                              onClick={() => {
+                                resolvePlanStep(plan.planId, item.id, 'adjust', stepDrafts[item.id] ?? reviewValue)
+                                setEditingStep(null)
+                              }}>提交给智能助理执行</button>
+                            <button type="button" className="chip" onClick={() => setEditingStep(null)}>取消</button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="manual-review-actions">
+                          <button type="button" className="btn primary" disabled={confirming}
+                            onClick={() => resolvePlanStep(plan.planId, item.id, 'confirm')}>确认通过，智能助理继续</button>
+                          <button type="button" className="chip" disabled={confirming}
+                            onClick={() => { setStepDrafts((prev) => ({ ...prev, [item.id]: reviewValue })); setEditingStep(item.id) }}>调整方案参数</button>
+                          {item.screen && (
+                            <button type="button" className="manual-review-link" onClick={() => setScreen(item.screen as ScreenId)}>
+                              需查看完整页面？{item.navLabel || '打开完整信息'} <ArrowUpRight size={12} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {showAllItems && !isManual && (item.currentValue || item.suggestion || item.evidence) && (
+                    <div className="plan-evidence">
+                      {item.currentValue && <span>当前：{item.currentValue}</span>}
+                      {item.suggestion && <span>建议：{item.suggestion}</span>}
+                      {item.evidence && <span>依据：{item.evidence}</span>}
+                    </div>
+                  )}
+                  {!isManual && item.screen && (
+                    <button type="button" className="plan-nav-btn" onClick={() => setScreen(item.screen as ScreenId)}>
+                      {item.navLabel || '前往处理'} <ArrowUpRight size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              )
+            })}
             {plan.items.length > 3 && (
               <button type="button" className="chip fold-head" onClick={() => setShowAllItems(!showAllItems)}>
                 {showAllItems ? '收起明细' : `展开其余 ${plan.items.length - 3} 项`}

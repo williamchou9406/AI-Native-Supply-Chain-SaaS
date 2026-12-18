@@ -37,7 +37,8 @@ export const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS shipments (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, code TEXT NOT NULL, from_loc TEXT NOT NULL, to_loc TEXT NOT NULL,
     sku TEXT NOT NULL, quantity INTEGER NOT NULL, progress INTEGER NOT NULL DEFAULT 0,
-    eta TEXT NOT NULL, status TEXT NOT NULL, temperature REAL, checkpoints TEXT NOT NULL DEFAULT '[]', synthetic INTEGER NOT NULL DEFAULT 1
+    eta TEXT NOT NULL, status TEXT NOT NULL, temperature REAL, checkpoints TEXT NOT NULL DEFAULT '[]',
+    items TEXT NOT NULL DEFAULT '[]', synthetic INTEGER NOT NULL DEFAULT 1
   )`,
   `CREATE TABLE IF NOT EXISTS import_batches (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, batch_no TEXT NOT NULL, source_type TEXT NOT NULL,
@@ -77,6 +78,11 @@ export const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS playbook_industry_preferences (
     tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, industry TEXT NOT NULL, updated_at TEXT NOT NULL,
     PRIMARY KEY(tenant_id,user_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS planning_param_profiles (
+    tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, industry TEXT NOT NULL,
+    params_json TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL,
+    PRIMARY KEY(tenant_id,user_id,industry)
   )`,
   `CREATE TABLE IF NOT EXISTS agent_memories (
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL,
@@ -217,4 +223,115 @@ export const SCHEMA_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS idx_assignees_tenant_node ON node_assignees(tenant_id, node_id)`,
   `CREATE INDEX IF NOT EXISTS idx_assignees_tenant_user ON node_assignees(tenant_id, user_id)`,
   `CREATE INDEX IF NOT EXISTS idx_region_members_tenant_group ON region_members(tenant_id, group_id)`,
+
+  // ---- P1-A 数据底座：第一批 F0–F5 标准对象与录入溯源 ----
+  `CREATE TABLE IF NOT EXISTS inbound_orders (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, doc_no TEXT NOT NULL, doc_type TEXT NOT NULL,
+    supplier_or_source TEXT NOT NULL, sku_id TEXT NOT NULL, order_qty REAL NOT NULL,
+    unit TEXT NOT NULL DEFAULT '', ordered_at TEXT NOT NULL, expected_at TEXT NOT NULL,
+    status TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'manual_form', import_batch_id TEXT NOT NULL DEFAULT '',
+    synthetic INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_inbound_orders_tenant_doc ON inbound_orders(tenant_id, doc_no)`,
+  `CREATE TABLE IF NOT EXISTS receipt_records (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, receipt_no TEXT NOT NULL, related_doc_no TEXT NOT NULL DEFAULT '',
+    location_id TEXT NOT NULL, sku_id TEXT NOT NULL, batch_code TEXT NOT NULL DEFAULT '', expiry_at TEXT NOT NULL DEFAULT '',
+    expected_qty REAL NOT NULL, received_qty REAL NOT NULL, unit TEXT NOT NULL DEFAULT '',
+    diff_type TEXT NOT NULL DEFAULT '无', received_at TEXT NOT NULL, receiver TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '待复核', reviewed_by TEXT NOT NULL DEFAULT '', reviewed_at TEXT NOT NULL DEFAULT '',
+    review_note TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'manual_form',
+    import_batch_id TEXT NOT NULL DEFAULT '', synthetic INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_receipt_records_tenant_no ON receipt_records(tenant_id, receipt_no)`,
+  `CREATE TABLE IF NOT EXISTS receipt_exceptions (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, receipt_id TEXT NOT NULL, receipt_no TEXT NOT NULL,
+    location_id TEXT NOT NULL, sku_id TEXT NOT NULL, diff_type TEXT NOT NULL,
+    expected_qty REAL NOT NULL, received_qty REAL NOT NULL, status TEXT NOT NULL DEFAULT '待复核',
+    resolved_by TEXT NOT NULL DEFAULT '', resolved_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS import_rows (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, batch_id TEXT NOT NULL, row_no INTEGER NOT NULL,
+    raw_payload TEXT NOT NULL DEFAULT '{}', normalized TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL, errors TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS import_files (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, batch_id TEXT NOT NULL, file_name TEXT NOT NULL,
+    mime TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, sha256 TEXT NOT NULL,
+    content_base64 TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS data_recheck_diffs (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, job_run_id TEXT NOT NULL DEFAULT '',
+    object_type TEXT NOT NULL, object_key TEXT NOT NULL, diff_type TEXT NOT NULL,
+    before_json TEXT NOT NULL DEFAULT 'null', after_json TEXT NOT NULL DEFAULT 'null',
+    status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL,
+    resolved_by TEXT NOT NULL DEFAULT '', resolved_at TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_receipt_records_tenant_loc ON receipt_records(tenant_id, location_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_receipt_exc_tenant_status ON receipt_exceptions(tenant_id, status)`,
+  `CREATE INDEX IF NOT EXISTS idx_import_rows_batch ON import_rows(batch_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_import_files_batch ON import_files(batch_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_recheck_tenant_status ON data_recheck_diffs(tenant_id, status)`,
+
+  // ---- P1-B/C 沙箱映射层、连接器与同步/复核 ----
+  `CREATE TABLE IF NOT EXISTS connectors (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, domain TEXT NOT NULL,
+    vendor TEXT NOT NULL, protocol TEXT NOT NULL DEFAULT 'api', direction TEXT NOT NULL DEFAULT 'read',
+    environment TEXT NOT NULL DEFAULT 'sandbox', status TEXT NOT NULL DEFAULT 'connected',
+    config_json TEXT NOT NULL DEFAULT '{}', credentials_ref TEXT NOT NULL DEFAULT '',
+    cursor TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
+    last_sync_at TEXT, last_full_sync_at TEXT, last_error TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS raw_records (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, connector_id TEXT NOT NULL,
+    source_system TEXT NOT NULL, object_type TEXT NOT NULL, external_id TEXT NOT NULL DEFAULT '',
+    event_id TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL DEFAULT '{}',
+    business_time TEXT NOT NULL DEFAULT '', received_at TEXT NOT NULL,
+    environment TEXT NOT NULL DEFAULT 'sandbox', synthetic INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'pending', error TEXT NOT NULL DEFAULT '',
+    import_batch_id TEXT NOT NULL DEFAULT '', processed_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS uq_raw_records_event ON raw_records(tenant_id, connector_id, event_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_raw_records_connector_status ON raw_records(connector_id, status)`,
+  `CREATE TABLE IF NOT EXISTS field_mappings (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, connector_id TEXT NOT NULL, object_type TEXT NOT NULL,
+    external_field TEXT NOT NULL, internal_field TEXT NOT NULL,
+    transform TEXT NOT NULL DEFAULT 'direct', transform_config TEXT NOT NULL DEFAULT '{}',
+    sort_order INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE (tenant_id, connector_id, object_type, external_field)
+  )`,
+  `CREATE TABLE IF NOT EXISTS value_mappings (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, connector_id TEXT NOT NULL, object_type TEXT NOT NULL,
+    field_name TEXT NOT NULL, external_value TEXT NOT NULL, internal_value TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (tenant_id, connector_id, object_type, field_name, external_value)
+  )`,
+  `CREATE TABLE IF NOT EXISTS external_id_bindings (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, connector_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL, external_id TEXT NOT NULL, internal_id TEXT NOT NULL,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    UNIQUE (tenant_id, connector_id, entity_type, external_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS mapping_versions (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, connector_id TEXT NOT NULL, object_type TEXT NOT NULL,
+    version TEXT NOT NULL, snapshot TEXT NOT NULL DEFAULT '{}', operator_name TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS connector_sync_runs (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, connector_id TEXT NOT NULL, mode TEXT NOT NULL,
+    status TEXT NOT NULL, fetched INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0,
+    rejected INTEGER NOT NULL DEFAULT 0, skipped INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL, finished_at TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE TABLE IF NOT EXISTS recheck_snapshots (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, object_type TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_field_mappings_connector ON field_mappings(connector_id, object_type)`,
+  `CREATE INDEX IF NOT EXISTS idx_value_mappings_connector ON value_mappings(connector_id, object_type)`,
+  `CREATE INDEX IF NOT EXISTS idx_bindings_connector ON external_id_bindings(connector_id, entity_type)`,
+  `CREATE INDEX IF NOT EXISTS idx_mapping_versions_connector ON mapping_versions(connector_id, object_type)`,
+  `CREATE INDEX IF NOT EXISTS idx_sync_runs_connector ON connector_sync_runs(connector_id, started_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_recheck_snapshots_tenant ON recheck_snapshots(tenant_id, created_at)`,
 ]

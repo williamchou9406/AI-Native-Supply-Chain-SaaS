@@ -26,7 +26,7 @@ function base(ctx: AgentContext, sessionId: string): AgentTurnResponse {
   return {
     sessionId, answer: '', toolCalls: [], plans: [], uiActions: [], humanState: 'speaking',
     source: '已授权数据 + 规则基线 v2.3', ruleVersion: 'v2.3',
-    assumptions: ['数值来自确定性计算', 'AI 只分析与起草', '写操作需人工授权'], reasoning: [], synthetic: true,
+    assumptions: ['数值来自确定性计算', '智能助理只分析与起草', '写操作需人工授权'], reasoning: [], synthetic: true,
   }
 }
 
@@ -74,9 +74,24 @@ function buildCardPlan(scenario: string, steps: { title: string; result: string;
   return { planId, scenario, status: 'done', items }
 }
 
+function categoryScopeSql(scope: { categories: string[] | null }, column = 'sk.category'): { sql: string; params: string[] } {
+  if (scope.categories === null) return { sql: '', params: [] }
+  if (!scope.categories.length) return { sql: ' AND 1=0', params: [] }
+  return { sql: ` AND ${column} IN (${scope.categories.map(() => '?').join(',')})`, params: scope.categories }
+}
+
 async function persistPlan(ctx: AgentContext, plan: PlanView) {
+  const now = new Date().toISOString()
+  const existing = await db.query<{ id: string }>(
+    'SELECT id FROM agent_plans WHERE id=? AND tenant_id=? AND user_id=?', [plan.planId, ctx.tenantId, ctx.id],
+  )
+  if (existing.length) {
+    await db.execute('UPDATE agent_plans SET scenario=?,status=?,plan=?,updated_at=? WHERE id=? AND tenant_id=? AND user_id=?',
+      [plan.scenario, plan.status, JSON.stringify(plan), now, plan.planId, ctx.tenantId, ctx.id])
+    return
+  }
   await db.execute('INSERT INTO agent_plans(id,tenant_id,user_id,scenario,status,plan,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',
-    [plan.planId, ctx.tenantId, ctx.id, plan.scenario, plan.status, JSON.stringify(plan), new Date().toISOString(), new Date().toISOString()])
+    [plan.planId, ctx.tenantId, ctx.id, plan.scenario, plan.status, JSON.stringify(plan), now, now])
 }
 
 function checklistFromPlan(plan: PlanView): ConfirmationChecklistItem[] {
@@ -170,6 +185,7 @@ async function solutionForIssue(ctx: AgentContext, res: AgentTurnResponse, issue
   ])
   plan.items[2] = { ...plan.items[2], risk: 'manual', status: 'manual_required', result: '物流节点回传后继续，不伪装自动完成', screen: 'logi', navLabel: '前往物流管理' }
   res.plans = [plan]
+  await persistPlan(ctx, plan)
   res.pendingConfirmation = await createConfirmation(ctx, {
     action: 'confirm_issue', title: '授权执行处置方案',
     message: `确认「${issue.title}」采用「${scored[0].title}」，授权后才执行写操作`,
@@ -326,9 +342,10 @@ async function executeInsightCard(ctx: AgentContext, res: AgentTurnResponse, com
 
   if (command.kind === 'stock') {
     const filter = scope.allLocations ? '' : (scope.locationIds.length ? ` AND s.location_id IN (${scope.locationIds.map(() => '?').join(',')})` : ' AND 1=0')
+    const categoryFilter = categoryScopeSql(scope)
     const rows = await db.query(`SELECT s.available,sk.code,l.name AS location FROM snapshots s JOIN skus sk ON sk.id=s.sku_id JOIN locations l ON l.id=s.location_id
-      WHERE l.tenant_id=? AND s.sku_id=?${filter} ORDER BY s.available ASC LIMIT 5`,
-    [ctx.tenantId, command.ref, ...(scope.allLocations ? [] : scope.locationIds)])
+      WHERE l.tenant_id=? AND s.sku_id=?${filter}${categoryFilter.sql} ORDER BY s.available ASC LIMIT 5`,
+    [ctx.tenantId, command.ref, ...(scope.allLocations ? [] : scope.locationIds), ...categoryFilter.params])
     const plan = buildDraftPlan(`库存预测：${command.title}`, [
       { title: '复核权限内库存与在途', result: rows.length ? `发现 ${rows.length} 条库存快照` : '权限内无匹配库存' },
       { title: '生成调拨 / 补货申请草稿' },
@@ -389,7 +406,7 @@ async function executeInsightCard(ctx: AgentContext, res: AgentTurnResponse, com
     await financeAnswer(ctx, res, command.title || '当日销售')
     const plan = buildCardPlan('销售波动复核', [
       { title: '读取权限内销售数据', result: '金额权限校验通过' },
-      { title: '标记波动 SKU 与渠道', result: '建议值已同步' },
+      { title: '标记波动商品与渠道', result: '建议值已同步' },
     ])
     await persistPlan(ctx, plan)
     res.plans = [plan]
@@ -430,16 +447,19 @@ async function issueAnswer(ctx: AgentContext, res: AgentTurnResponse, limit: num
 async function expiryAnswer(ctx: AgentContext, res: AgentTurnResponse) {
   const scope = await resolveScope(ctx)
   const scopeSql = scope.allLocations ? '' : (scope.locationIds.length ? ` AND s.location_id IN (${scope.locationIds.map(() => '?').join(',')})` : ' AND 1=0')
+  const categoryFilter = categoryScopeSql(scope)
   const rows = await db.query(`SELECT s.quantity,b.expiry_at,l.name AS location,sk.name AS sku
     FROM snapshots s JOIN batches b ON b.id=s.batch_id JOIN locations l ON l.id=s.location_id JOIN skus sk ON sk.id=s.sku_id
-    WHERE l.tenant_id=? AND b.expiry_at IS NOT NULL AND b.expiry_at<=?${scopeSql} LIMIT 5`,
-  [ctx.tenantId, new Date(Date.now() + 7 * 86400000).toISOString(), ...(scope.allLocations ? [] : scope.locationIds)])
+    WHERE l.tenant_id=? AND b.expiry_at IS NOT NULL AND b.expiry_at<=?${scopeSql}${categoryFilter.sql} LIMIT 5`,
+  [ctx.tenantId, new Date(Date.now() + 7 * 86400000).toISOString(), ...(scope.allLocations ? [] : scope.locationIds), ...categoryFilter.params])
   res.toolCalls.push(tool('list_expiry', 'window=7d', `发现 ${rows.length} 个临期批次`))
   const items = rows.map((r) => ({
     title: String(r.sku), quantity: Number(r.quantity), location: String(r.location),
     days: Math.max(0, Math.ceil((new Date(r.expiry_at as string).getTime() - Date.now()) / 86400000)),
   }))
-  res.plans = buildExpiryPlan(items)
+  const plans = buildExpiryPlan(items)
+  res.plans = plans
+  for (const plan of plans) await persistPlan(ctx, plan)
   res.answer = items.length
     ? `发现 ${items.length} 个临期批次：${items.map((i) => `${i.title} ${i.quantity} 件（${i.location}，剩余 ${i.days} 天）`).join('；')}。建议促销或捆绑销售，已生成方案等待确认。`
     : '当前权限范围内 7 天内无临期批次。'
@@ -476,6 +496,59 @@ export function parsePlanRevision(message: string): { planId: string; text: stri
   const matched = message.match(PLAN_REVISION_PATTERN)
   if (!matched) return null
   return { planId: matched[1].trim(), text: matched[2].trim() }
+}
+
+/** 人工节点确认/调整指令：[plan-step:<planId>:<itemId>] 确认通过 / 调整并执行：<说明> */
+export function parsePlanStepCommand(message: string): { planId: string; itemId: string; text: string } | null {
+  const matched = message.match(/^\[plan-step:([^:\]]+):([^\]]+)\]\s*([\s\S]*)$/)
+  return matched ? { planId: matched[1].trim(), itemId: matched[2].trim(), text: matched[3].trim() } : null
+}
+
+async function planStepAnswer(
+  ctx: AgentContext, res: AgentTurnResponse, command: { planId: string; itemId: string; text: string },
+) {
+  const rows = await db.query<{ plan: string; status: string }>(
+    'SELECT plan,status FROM agent_plans WHERE id=? AND tenant_id=? AND user_id=?',
+    [command.planId, ctx.tenantId, ctx.id],
+  )
+  if (!rows.length) {
+    res.humanState = 'error'
+    res.answer = '该方案不存在或不属于当前账号，无法确认。'
+    return
+  }
+  let plan: PlanView
+  try { plan = JSON.parse(rows[0].plan) as PlanView } catch {
+    res.humanState = 'error'
+    res.answer = '方案数据格式异常，请重新发起分析。'
+    return
+  }
+  const index = plan.items.findIndex((item) => item.id === command.itemId)
+  if (index < 0) {
+    res.humanState = 'error'
+    res.answer = '未找到需要确认的步骤，可能已处理或方案已更新。'
+    return
+  }
+  const item = plan.items[index]
+  const adjusted = /^调整并执行/.test(command.text)
+  const note = command.text.replace(/^调整并执行[：:]?\s*/, '').trim()
+  const result = adjusted
+    ? `已按你的调整执行：${note || item.suggestion || '按当前方案参数'}`
+    : `已确认通过并按建议执行：${item.suggestion || item.result || '节点已完成'}`
+  const updated: PlanView['items'][number] = { ...item, status: 'done', progress: 100, result, edited: adjusted || !!item.edited }
+  const items = plan.items.map((current, i) => (i === index ? updated : current))
+  const allDone = items.every((current) => current.status === 'done' || current.progress >= 100)
+  const nextPlan: PlanView = { ...plan, items, status: allDone ? 'done' : 'executing' }
+  await db.execute(
+    'UPDATE agent_plans SET status=?,plan=?,updated_at=? WHERE id=? AND tenant_id=? AND user_id=?',
+    [nextPlan.status, JSON.stringify(nextPlan), new Date().toISOString(), command.planId, ctx.tenantId, ctx.id],
+  )
+  publishProgress(command.planId, { item: updated, index, total: items.length })
+  res.plans = [nextPlan]
+  res.answer = `已收到你的指示：「${item.title}」已${adjusted ? `按你的调整（${note || '建议参数'}）` : '按建议'}执行完成并汇报结果。${allDone ? '该方案全部节点已闭环。' : '其余节点我会继续推进并实时汇报。'}`
+  res.reasoning = [...(res.reasoning || []), `人工节点确认：${item.title}（${adjusted ? '用户调整参数' : '用户确认通过'}）`]
+  void recordEvent(ctx, 'plan.step.confirmed', command.planId, {
+    summary: `用户确认人工步骤：${item.title}`, decision: adjusted ? 'adjust' : 'confirm', note,
+  })
 }
 
 function parseRevisionChanges(text: string): Record<string, string> {
@@ -565,14 +638,15 @@ async function playbookPlanAnswer(ctx: AgentContext, res: AgentTurnResponse, com
     ? ''
     : (shipmentNames.length ? ` AND (from_loc IN (${shipmentNames.map(() => '?').join(',')}) OR to_loc IN (${shipmentNames.map(() => '?').join(',')}))` : ' AND 1=0')
   const locationFilter = scope.allLocations ? '' : (params.length ? ` AND id IN (${params.map(() => '?').join(',')})` : ' AND 1=0')
+  const goodsCategoryFilter = categoryScopeSql(scope)
   const [locationRows, userRows, goodsRows, shipmentRows, issueRows, allTaskRows] = await Promise.all([
     db.query<{ id: string; name: string; type: string }>(`SELECT id,name,type FROM locations WHERE tenant_id=?${locationFilter}`, [ctx.tenantId, ...params]),
     db.query<{ id: string; role: string; name: string }>('SELECT id,role,name FROM users WHERE tenant_id=?', [ctx.tenantId]),
     db.query<{ id: string; sku_name: string; location_name: string; quantity: number; available: number; locked: number; in_transit: number; unit: string }>(
       `SELECT sn.id,sk.name AS sku_name,l.name AS location_name,sn.quantity,sn.available,sn.locked,sn.in_transit,sk.unit
        FROM snapshots sn JOIN locations l ON l.id=sn.location_id JOIN skus sk ON sk.id=sn.sku_id
-       WHERE l.tenant_id=?${scope.allLocations ? '' : ` AND l.id IN (${params.map(() => '?').join(',') || 'NULL'})`}`,
-      [ctx.tenantId, ...params]),
+       WHERE l.tenant_id=?${scope.allLocations ? '' : ` AND l.id IN (${params.map(() => '?').join(',') || 'NULL'})`}${goodsCategoryFilter.sql}`,
+      [ctx.tenantId, ...params, ...goodsCategoryFilter.params]),
     db.query<{ id: string; code: string; from_loc: string; to_loc: string; sku: string; quantity: number; progress: number; status: string }>(
       `SELECT id,code,from_loc,to_loc,sku,quantity,progress,status FROM shipments WHERE tenant_id=?${shipmentSql}`,
       [ctx.tenantId, ...shipmentNames, ...shipmentNames]),
@@ -736,6 +810,15 @@ export async function handleMessage(ctx: AgentContext, message: string, sessionI
   }
   res.uiActions.push('thinking')
 
+  const planStepCommand = parsePlanStepCommand(message)
+  if (planStepCommand) {
+    await planStepAnswer(ctx, res, planStepCommand)
+    await saveSession(ctx.tenantId, ctx.id, sid, {
+      ...sessionContext, lastIntent: 'plan_step', lastPlanId: planStepCommand.planId, lastMessage: message,
+    })
+    return res
+  }
+
   const snapshotCheck = parseSnapshotCheck(message)
   if (snapshotCheck) {
     await snapshotCheckAnswer(res, snapshotCheck)
@@ -862,9 +945,14 @@ async function scopeAllowsConfirmation(ctx: AgentContext, scope: Awaited<ReturnT
   }
   if (action === 'manual_ingest') {
     const values = (data.values || {}) as Record<string, unknown>
-    const location = values.location ? String(values.location) : ''
-    if (!location) return false
-    const rows = await db.query('SELECT id FROM locations WHERE tenant_id=? AND (id=? OR name=?)', [ctx.tenantId, location, location])
+    const location = values.locationCode ?? values.location ?? values.storeCode ?? values.store ?? ''
+    if (!String(location).trim()) {
+      // F0 位置档案 / F1 商品主数据 / F4 在途单不携带场地引用，由统一录入管线做字段校验。
+      const type = String(data.type || '')
+      return ['location', 'location_profile', 'product', 'product_master', 'inbound', 'shipping_receiving'].includes(type)
+    }
+    const rows = await db.query('SELECT id FROM locations WHERE tenant_id=? AND (id=? OR name=? OR lower(code)=lower(?))',
+      [ctx.tenantId, String(location), String(location), String(location)])
     return rows.length > 0 && withinScope(scope, String(rows[0].id))
   }
   if (action === 'authorize_plan') {
@@ -960,6 +1048,7 @@ export async function handleConfirm(
       checklist: payload.checklist,
     }
     res.pendingConfirmation = await createConfirmation(ctx, finalPayload)
+    if (plan) await persistPlan(ctx, plan)
     res.plans = plan ? [plan] : []
     res.humanState = 'speaking'
     res.toolCalls.push({ id: crypto.randomUUID(), name: 'confirm_plan', risk: 'draft', argsSummary: payload.argsSummary, status: 'done', result: '方案已定稿，等待执行前确认' })
@@ -1015,10 +1104,10 @@ export async function handleConfirm(
     res.answer = result.ok ? `任务已推进到${statusLabel[String(result.status)] || '下一阶段'}。` : `${result.code}：${result.message}`
   } else if (payload.action === 'manual_ingest') {
     const values = payload.data.values as Record<string, unknown>
-    const location = values.location ? String(values.location) : ''
-    if (location && !scope.allLocations) {
-      const rows = await db.query<{ id: string }>('SELECT id FROM locations WHERE tenant_id=? AND (id=? OR name=?)',
-        [ctx.tenantId, location, location])
+    const location = values.locationCode ?? values.location ?? values.storeCode ?? values.store ?? ''
+    if (String(location).trim() && !scope.allLocations) {
+      const rows = await db.query<{ id: string }>('SELECT id FROM locations WHERE tenant_id=? AND (id=? OR name=? OR lower(code)=lower(?))',
+        [ctx.tenantId, String(location), String(location), String(location)])
       if (!rows.length || !withinScope(scope, String(rows[0].id))) {
         return failAfterConsume('授权失败：录入地点超出当前数据权限范围。')
       }

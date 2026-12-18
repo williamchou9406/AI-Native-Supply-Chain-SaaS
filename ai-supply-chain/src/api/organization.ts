@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, uploadForm } from './client'
 
 export type OrgNodeKind = 'decision' | 'department' | 'region' | 'city' | 'store'
@@ -28,7 +28,31 @@ export interface PersonOrgDetail {
   userId: string; userName: string
   nodes: Array<{ nodeId: string; nodeName: string; primary: boolean; role: string; dataScope: DataScope; scopeNames: string[]; permissionCodes: string[]; scopeDimensions?: ScopeDimension[]; fieldScope?: string[] }>
 }
-export interface OrgImportResult { accepted: number; rejected: number; errors: Array<{ row: number; reason: string }> }
+export interface OrgImportResult { accepted: number; rejected: number; errors: Array<{ row: number; reason: string }>; applied?: boolean }
+export interface OrgImportPreviewRow {
+  row: number; parentName: string; nodeName: string; nodeType: string; userAccount: string; userName: string
+  role: string; primary: boolean; dataScope: string; scopeNames: string[]; permissionCodes: string[]
+  permissionNames: string[]; isNewNode: boolean; isNewAssignment: boolean
+}
+export interface OrgImportPreview {
+  totalRows: number; validRows: number; newNodes: string[]; linkedUsers: number
+  errors: Array<{ row: number; reason: string }>; rows: OrgImportPreviewRow[]
+}
+export interface PermissionImportRow {
+  角色?: string; 数据范围?: string; 可见场地?: string; 品类范围?: string; 数据维度?: string; 敏感字段?: string; 权限点?: string
+}
+export interface PermissionMatrixPreviewRow {
+  row: number; role: string; valid: boolean; dataScope: DataScope; dataScopeLabel: string
+  scopeNames: string[]; categoryScope: string[]; scopeDimensions: ScopeDimension[]; fieldScope: string[]
+  codes: string[]; permissionNames: string[]; unknownPermissions: string[]
+  currentCount: number; nextCount: number; changed: boolean; errors: string[]
+}
+export interface PermissionMatrixPreview {
+  totalRows: number; validRows: number; errors: Array<{ row: number; reason: string }>; rows: PermissionMatrixPreviewRow[]
+}
+export interface PermissionMatrixImportResult {
+  applied: boolean; appliedRoles: number; errors: Array<{ row: number; reason: string }>; rows: PermissionMatrixPreviewRow[]
+}
 
 export type OaProvider = 'feishu' | 'dingtalk' | 'wecom' | 'oss'
 export type ConnectorStatus = 'disconnected' | 'authorizing' | 'connected' | 'expired'
@@ -43,7 +67,7 @@ export interface PermissionPoint {
 }
 export interface RolePermission {
   role: string; permissionCode: string; dataScope: DataScope; scopeNames?: string[]
-  scopeDimensions?: ScopeDimension[]; fieldScope?: string[]
+  scopeDimensions?: ScopeDimension[]; fieldScope?: string[]; categoryScope?: string[]
 }
 export interface ScenarioGrant {
   id: string; name: string; scene: string; industry: string; permissionCodes: string[]
@@ -110,7 +134,7 @@ export function syncOrg(provider: OaProvider) {
 export function saveOrgMapping(input: { provider: OaProvider; externalRole: string; internalRole: string; scope: string }) {
   return api<OrgMapping>('/api/org/org/mappings', { method: 'POST', body: input })
 }
-export function saveRolePermissions(input: { role: string; codes: string[]; dataScope: DataScope; scopeNames?: string[]; scopeDimensions?: ScopeDimension[]; fieldScope?: string[] }) {
+export function saveRolePermissions(input: { role: string; codes: string[]; dataScope: DataScope; scopeNames?: string[]; scopeDimensions?: ScopeDimension[]; fieldScope?: string[]; categoryScope?: string[] }) {
   return api<RolePermission[]>('/api/org/permissions/role', { method: 'PUT', body: input })
 }
 export function createScenarioGrant(input: {
@@ -166,29 +190,48 @@ export function importOrgExcel(file: File) {
   const form = new FormData(); form.append('file', file)
   return uploadForm<OrgImportResult>('/api/org/import', form)
 }
+export function previewOrgExcel(file: File) {
+  const form = new FormData(); form.append('file', file)
+  return uploadForm<OrgImportPreview>('/api/org/import/preview', form)
+}
 export function exportOrgData() { return api<Array<Record<string, string>>>('/api/org/export') }
-export function downloadOrgTemplate() {
+async function downloadTemplateBlob(path: string) {
   const token = localStorage.getItem('supply_token')
-  return fetch(`${import.meta.env.VITE_API_BASE || 'http://localhost:3001'}/api/org/import/template`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  }).then((res) => res.blob())
+  const base = import.meta.env.VITE_API_BASE || 'http://localhost:3001'
+  const res = await fetch(`${base}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  if (!res.ok) throw new Error(`模板下载失败 (${res.status})`)
+  return res.blob()
+}
+export function downloadOrgTemplate() { return downloadTemplateBlob('/api/org/import/template') }
+export function downloadPermissionTemplate() { return downloadTemplateBlob('/api/org/config/permissions/template') }
+export function previewPermissionImport(rows: PermissionImportRow[]) {
+  return api<PermissionMatrixPreview>('/api/org/permissions/import/preview', { method: 'POST', body: { rows } })
+}
+export function applyPermissionImport(rows: PermissionImportRow[]) {
+  return api<PermissionMatrixImportResult>('/api/org/permissions/import/apply', { method: 'POST', body: { rows } })
 }
 
 export function useOrganization() {
   const [data, setData] = useState<OrganizationOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const loadedRef = useRef(false)
 
-  const refresh = useCallback(() => {
-    setLoading(true)
+  // 静默刷新：已有数据时不再切到全屏加载态，避免授权/同步/导入后的操作现场被重置到页面顶部。
+  const refresh = useCallback((showLoading = false) => {
+    if (showLoading || !loadedRef.current) setLoading(true)
     getOrganizationOverview()
       .then((result) => {
         if (!result || !Array.isArray((result as OrganizationOverview).connectors)) {
           throw new Error('组织架构数据格式异常')
         }
+        loadedRef.current = true
         setData(result); setError('')
       })
-      .catch((e) => { console.error('组织架构数据加载失败', e); setError('组织数据不可用，请稍后重试') })
+      .catch((e) => {
+        console.error('组织架构数据加载失败', e)
+        if (!loadedRef.current) setError('组织数据不可用，请稍后重试')
+      })
       .finally(() => setLoading(false))
   }, [])
 

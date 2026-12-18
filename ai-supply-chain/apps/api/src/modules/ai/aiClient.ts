@@ -28,7 +28,7 @@ export async function askAi(ctx: AiContext): Promise<AiAnswer> {
     source: '已授权数据 + 规则基线 v2.3',
     occurredAt: new Date().toISOString(),
     ruleVersion: 'v2.3',
-    assumptions: ['首批数据来自人工录入/Excel导入', '数值由确定性计算服务产出', 'AI 只解释与起草，不自动执行'],
+    assumptions: ['首批数据来自人工录入或电子表格导入', '数值由确定性计算服务产出', '智能助理只解释与起草，不自动执行'],
     synthetic: config.aiMode === 'mock',
   }
 
@@ -69,7 +69,7 @@ async function askMock(ctx: AiContext, base: Omit<AiAnswer, 'text'>): Promise<Ai
       ? `当前权限内临期批次：${rows.map((r) => `${r.code}/${r.batch}（${String(r.expiry_at).slice(0, 10)}，库存 ${r.available}）`).join('；')}。生成出库草稿需仓库主管确认。`
       : '当前权限内 14 天无临期批次。'
   } else if (q.includes('调货') || q.includes('功能坞')) {
-    text = '已为你生成界面/业务调整草稿，确认后立即生效；AI 不会自动执行，也不会写回 WMS / ERP。'
+    text = '已为你生成界面/业务调整草稿，确认后立即生效；智能助理不会自动执行，也不会写回仓储系统或企业资源系统。'
   } else {
     text = `已理解你的问题「${q}」。我基于当前授权范围（${ctx.scope}）完成分析，关键数值来自确定性计算服务，结论可下钻复核。`
   }
@@ -80,7 +80,7 @@ async function askMock(ctx: AiContext, base: Omit<AiAnswer, 'text'>): Promise<Ai
 async function askRealDsFlash(ctx: AiContext, base: Omit<AiAnswer, 'text'>): Promise<AiAnswer> {
   if (!config.aiEndpoint) {
     const fallback = await askMock(ctx, base)
-    return { ...fallback, synthetic: true, assumptions: [...fallback.assumptions, '未配置 AI_ENDPOINT，已回退规则基线'] }
+    return { ...fallback, synthetic: true, assumptions: [...fallback.assumptions, '未配置模型接口，已回退规则基线'] }
   }
 
   const scope = await resolveScope({

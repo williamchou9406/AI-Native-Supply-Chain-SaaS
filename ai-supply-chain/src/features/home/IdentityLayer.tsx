@@ -12,13 +12,13 @@ export default function IdentityLayer({ user }: { user: CurrentUser | null }) {
         <div className="layer-title">
           <h3><UserRound size={15} aria-hidden="true" /> 你好，{user.name}</h3>
         </div>
-        <p className="identity-note"><ScanEye size={12} aria-hidden="true" /> Agent 在此范围内拥有最高操作权；任何写操作都需你明确确认后执行。</p>
+        <p className="identity-note"><ScanEye size={12} aria-hidden="true" />智能助理在此范围内拥有最高操作权；任何写操作都需你明确确认后执行。</p>
         <span className="chip ai"><ShieldCheck size={13} aria-hidden="true" /> 权限内数据</span>
       </div>
       <div className="identity-grid">
         <div><small>登录身份</small><b>{user.name}</b></div>
         <div><small>角色</small><b>{user.role}</b></div>
-        <div className="identity-scope"><small>可见数据范围</small><b>{locations}</b></div>
+        <div className="identity-scope"><small>可见数据边界</small><b>{locations}</b></div>
         <div><small>金额权限</small><b>{user.amountPermission ? '已授权' : '未授权'}</b></div>
       </div>
     </section>

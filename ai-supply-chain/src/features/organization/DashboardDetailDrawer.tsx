@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { trackBehavior } from '../../api/client'
+import { useDialogA11y } from '../../hooks/useDialogA11y'
 
 export type DashboardCardKey = 'members' | 'authorizers' | 'issues' | 'tasks'
 
@@ -22,6 +23,8 @@ export default function DashboardDetailDrawer({
   onNavigate: (screen: string) => void
 }) {
   const [pending, setPending] = useState<{ line: string; item: DetailItem } | null>(null)
+  const drawerRef = useDialogA11y(!!active, onClose)
+  const confirmRef = useDialogA11y(!!pending, () => setPending(null))
   if (!active) return null
   const item = items[active]
 
@@ -33,7 +36,7 @@ export default function DashboardDetailDrawer({
   const confirmNavigate = () => {
     if (!pending) return
     const { item: target, line } = pending
-    // Agent 记录跳转操作习惯，用于学习用户从看板到配置页的偏好路径。
+    //智能助理记录跳转操作习惯，用于学习用户从看板到配置页的偏好路径。
     void trackBehavior('dashboard.detail.navigate', target.screen, {
       summary: `从权限看板「${item.title}」跳转到${target.targetLabel || '配置页'}`,
       card: active,
@@ -47,7 +50,7 @@ export default function DashboardDetailDrawer({
 
   return (
     <div className="org-drawer-overlay" onClick={onClose}>
-      <aside className="org-drawer" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+      <aside ref={drawerRef} className="org-drawer" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={`权限运行看板明细 ${item.title}`}>
         <div className="org-drawer-head">
           <div>
             <div className="kicker">权限运行看板 · 明细</div>
@@ -75,7 +78,7 @@ export default function DashboardDetailDrawer({
 
       {pending && (
         <div className="org-confirm-overlay" onClick={() => setPending(null)}>
-          <div className="org-confirm" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true">
+          <div ref={confirmRef} className="org-confirm" onClick={(e) => e.stopPropagation()} role="alertdialog" aria-modal="true" aria-label="确认跳转">
             <div className="org-confirm-icon">↗</div>
             <h4>确认跳转？</h4>
             <p>即将从「{item.title}」跳转到 <b>{pending.item.targetLabel || '对应配置页'}</b>。若为误触，请取消。</p>

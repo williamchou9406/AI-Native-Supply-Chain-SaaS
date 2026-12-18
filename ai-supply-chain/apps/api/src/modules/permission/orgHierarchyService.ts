@@ -129,14 +129,14 @@ export async function deleteOrgNode(actor: AuthUser, id: string): Promise<void> 
 }
 
 /** 找到节点向上最近的一主负责人作为"上级权限"比较基准。 */
-async function findSuperior(tenantId: string, nodeId: string): Promise<{ userId: string; name: string; dataScope: DataScope; permissionCodes: string[]; scopeDimensions: ScopeDimension[]; fieldScope: string[] } | null> {
-  const nodes = await db.query<{ id: string; parent_id: string | null }>('SELECT id,parent_id FROM org_nodes WHERE tenant_id=?', [tenantId])
+async function findSuperior(tenantId: string, nodeId: string, store: DbAdapter = db): Promise<{ userId: string; name: string; dataScope: DataScope; permissionCodes: string[]; scopeDimensions: ScopeDimension[]; fieldScope: string[] } | null> {
+  const nodes = await store.query<{ id: string; parent_id: string | null }>('SELECT id,parent_id FROM org_nodes WHERE tenant_id=?', [tenantId])
   const byId = new Map(nodes.map((n) => [n.id, n]))
   let cursor = byId.get(nodeId)?.parent_id ?? null
   const visited = new Set<string>()
   while (cursor && !visited.has(cursor)) {
     visited.add(cursor)
-    const rows = await db.query<AssigneeRow>(
+    const rows = await store.query<AssigneeRow>(
       `SELECT a.*,u.name AS user_name FROM node_assignees a
        LEFT JOIN users u ON u.id=a.user_id AND u.tenant_id=a.tenant_id
        WHERE a.tenant_id=? AND a.node_id=? AND a.is_primary=1`, [tenantId, cursor],
@@ -181,8 +181,8 @@ export function compareHierarchy(
 }
 
 export async function checkHierarchy(tenantId: string, nodeId: string, dataScope: DataScope, permissionCodes: string[],
-  proposedFields: { scopeDimensions?: ScopeDimension[]; fieldScope?: string[] } = {}): Promise<HierarchyCheck> {
-  return compareHierarchy(dataScope, permissionCodes, await findSuperior(tenantId, nodeId), proposedFields)
+  proposedFields: { scopeDimensions?: ScopeDimension[]; fieldScope?: string[] } = {}, store: DbAdapter = db): Promise<HierarchyCheck> {
+  return compareHierarchy(dataScope, permissionCodes, await findSuperior(tenantId, nodeId, store), proposedFields)
 }
 
 async function writeAssignee(store: DbAdapter, tenantId: string, nodeId: string, item: {

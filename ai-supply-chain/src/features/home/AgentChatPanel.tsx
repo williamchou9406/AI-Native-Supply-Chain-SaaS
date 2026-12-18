@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAgentStore } from '../../store/agent'
-import type { AgentMessage } from '../../types'
-import { AgentActionCard } from './AgentActionCard'
+import type {AgentMessage } from '../../types'
+import {AgentActionCard } from './AgentActionCard'
 import TaskCardList from './TaskCardList'
 import VoiceController from './VoiceController'
 
-const quickQuestions = ['今日晨报', '分析当前风险', '临期批次有哪些', '元旦备战方案', '查看任务进度']
+const quickQuestions = ['今日晨报', '分析当前风险', '临期批次有哪些', '节假日备战方案', '查看任务进度']
 
 export default function AgentChatPanel({ compact = false }: { compact?: boolean }) {
   const messages = useAgentStore((s) => s.messages)
@@ -45,7 +45,7 @@ export default function AgentChatPanel({ compact = false }: { compact?: boolean 
         {quickQuestions.map((q) => <button key={q} className="chip" onClick={() => submit(q)}>{q}</button>)}
       </div>
       <div className="agent-messages" ref={messagesRef}>
-        {messages.map((m: AgentMessage) => (
+        {messages.map((m:AgentMessage) => (
           <div key={m.id} className={`agent-msg ${m.from}`}>
             <div className="agent-avatar">{m.from === 'me' ? '我' : '✦'}</div>
             <div className={`agent-bubble ${m.taskCards?.length ? 'with-task-deck' : ''}`}>
@@ -63,7 +63,7 @@ export default function AgentChatPanel({ compact = false }: { compact?: boolean 
       </div>
       <div className="agent-composer">
         <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && submit(input)}
-          placeholder="输入自然语言，例如「元旦备战方案」" aria-label="Agent 输入" />
+          placeholder="输入自然语言，例如「节假日备战方案」" aria-label="智能助理输入" />
         <VoiceController onTranscript={submit} />
         <button className="chip ai" onClick={() => submit(input)} aria-label="发送">发送</button>
       </div>

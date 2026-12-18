@@ -35,7 +35,7 @@ export async function bootstrapOrgTree(actor: AuthUser, locations: Array<{ id: s
     { key: 'sz', parent: 'south', kind: 'city', name: '深圳市', primary: '王芳', role: '供应链计划', scope: 'city', codes: DEPT },
     { key: 'ns', parent: 'sz', kind: 'store', name: '深圳南山店', loc: '深圳南山店', scope: 'store', role: '店长', codes: STORE },
     { key: 'supply', parent: 'top', kind: 'department', name: '供应链中心', primary: '王芳', role: '供应链计划', scope: 'all', codes: ALL.filter((c) => !c.endsWith('manage')) },
-    { key: 'hba', parent: 'supply', kind: 'store', name: '杭州仓A', loc: '杭州仓A', primary: '陈刚', role: '仓库主管', scope: 'store', codes: STORE },
+    { key: 'hba', parent: 'supply', kind: 'store', name: '杭州仓甲', loc: '杭州仓甲', primary: '陈刚', role: '仓库主管', scope: 'store', codes: STORE },
   ]
   const idByKey = new Map<string, string>()
   await db.transaction(async (tx) => {

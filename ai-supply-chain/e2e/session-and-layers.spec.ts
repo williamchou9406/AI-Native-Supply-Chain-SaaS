@@ -36,8 +36,8 @@ test('点击预测卡后 Agent 给出解决方案且写操作需授权', async (
   await expect(page.locator('.agent-msg.ai .plan-block').last()).toBeVisible({ timeout: 30000 })
   await expect(page.locator('.confirm-block').last()).toBeVisible({ timeout: 30000 })
   await page.locator('.confirm-block button').last().click()
-  // 自动节点显示 done，人工节点保留 manual_required，二者均表示确认流程已完成推进。
-  await expect(page.locator('.plan-block').last()).toContainText(/done|manual_required/, { timeout: 30000 })
+  // 自动节点显示 done；人工节点以顾问式内联卡片展示「待你确认」，均可确认流程已推进。
+  await expect(page.locator('.plan-block').last()).toContainText(/done|manual_required|需人工处理|待你确认/, { timeout: 30000 })
 })
 
 test('Agent 抽屉具备 aria-modal、焦点陷阱与 Esc 关闭', async ({ page }) => {

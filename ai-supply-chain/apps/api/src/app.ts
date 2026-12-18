@@ -21,6 +21,10 @@ import { catalogRouter } from './routes/catalog'
 import { playbookRouter } from './routes/playbook'
 import { organizationRouter } from './routes/organization'
 import { orgHierarchyRouter } from './routes/orgHierarchy'
+import { connectorsRouter } from './routes/connectors'
+import { recheckRouter } from './routes/recheck'
+import { planningRouter } from './routes/planning'
+import { exportRouter } from './routes/export'
 
 export function createApp() {
   const app = express()
@@ -48,6 +52,10 @@ export function createApp() {
   app.use('/api/playbook', playbookRouter)
   app.use('/api/org', organizationRouter)
   app.use('/api/org', orgHierarchyRouter)
+  app.use('/api/connectors', connectorsRouter)
+  app.use('/api/recheck', recheckRouter)
+  app.use('/api/planning', planningRouter)
+  app.use('/api/export', exportRouter)
 
   app.use(notFound)
   app.use(errorHandler)

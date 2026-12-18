@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { X, Crown, UserRound, Users, Check, AlertCircle } from 'lucide-react'
 import type { OrgTreeNode, NodeAssignee, PermissionPoint, DataScope, RoleConfig, HierarchyCheck, ScopeDimension } from '../../api/organization'
 import { assignNodeAssignees, removeAssignee, checkHierarchy, confirmEqualAssignment } from '../../api/organization'
+import { useDialogA11y } from '../../hooks/useDialogA11y'
 import DataScopeSelector from './DataScopeSelector'
 import type { CatalogLocationLite } from './orgTypes'
 
@@ -43,6 +44,7 @@ export default function OrgNodeEditor({ node, assignees, users, points, roles, l
   const [selectedUsers, setSelectedUsers] = useState<string[]>([])
   const [check, setCheck] = useState<HierarchyCheck | null>(null)
   const [pendingTokens, setPendingTokens] = useState<string[]>([])
+  const dialogRef = useDialogA11y(true, onClose)
   const visiblePoints = points.filter((p) => !p.hidden)
   const roleOptions = roles.filter((r) => !r.hidden || isAdmin).map((r) => r.role)
   const usedUserIds = new Set(drafts.map((d) => d.userId))
@@ -86,10 +88,10 @@ export default function OrgNodeEditor({ node, assignees, users, points, roles, l
 
   return (
     <div className="org-modal-mask" onClick={onClose}>
-      <div className="org-modal wide glass" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} className="org-modal wide glass" role="dialog" aria-modal="true" aria-label={`节点赋权 ${node.name}`} onClick={(e) => e.stopPropagation()}>
         <div className="org-modal-head">
           <h3>节点赋权 · {node.name}</h3>
-          <button className="icon-btn" onClick={onClose}><X size={18} /></button>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭"><X size={18} /></button>
         </div>
         <div className="editor-note">一主多副：主负责人默认继承节点权限，副负责人独立配置。所有赋权经服务端层级校验，下级权限必须真小于上级。</div>
 

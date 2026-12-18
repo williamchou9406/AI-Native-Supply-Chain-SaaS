@@ -38,6 +38,11 @@ export const config = {
   agentMemoryCron: process.env.AGENT_MEMORY_CRON || '0 1 * * *',
   agentScanCron: process.env.AGENT_SCAN_CRON || '30 1 * * *',
   behaviorReviewCron: process.env.BEHAVIOR_REVIEW_CRON || '0 0 * * *',
+  /** 数据底座：每分钟增量同步 + 每日 01:00 全量同步/复核。 */
+  syncIncrementalCron: process.env.SYNC_INCREMENTAL_CRON || '* * * * *',
+  fullRecheckCron: process.env.FULL_RECHECK_CRON || '0 1 * * *',
+  auditRetentionCron: process.env.AUDIT_RETENTION_CRON || '0 2 * * *',
+  auditRetentionDays: Number(process.env.AUDIT_RETENTION_DAYS || 90),
   schedulerEnabled: (process.env.SCHEDULER_ENABLED || 'true') !== 'false',
   jobLockTtlMinutes: Number(process.env.JOB_LOCK_TTL_MINUTES || 30),
   aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS || 8000),

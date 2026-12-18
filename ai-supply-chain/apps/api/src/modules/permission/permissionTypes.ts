@@ -32,6 +32,8 @@ export interface RolePermission {
   scopeNames: string[]
   scopeDimensions?: ScopeDimension[]
   fieldScope?: string[]
+  /** 品类范围；空数组表示不限品类。 */
+  categoryScope?: string[]
 }
 
 export interface ScenarioGrant {
@@ -170,17 +172,19 @@ export const PRESET_ROLES = [
   '门店收货员', '仓库人员', '物流人员',
 ] as const
 
-/** 五类业务对象 × 查看/管理/导出/审批 = 20 项功能权限。 */
-export const FUNCTION_MODULES = ['地区', '门店', '人员', '货品', '指标'] as const
+/** 六类业务对象（含财务指标）× 查看/管理/导出/审批 = 24 项功能权限。 */
+export const FUNCTION_MODULES = ['地区', '门店', '人员', '货品', '指标', '财务'] as const
 export const FUNCTIONAL_PERMISSION_CODES = [
   'region.view', 'region.manage', 'region.export', 'region.approve',
   'store.view', 'store.manage', 'store.export', 'store.approve',
   'people.view', 'people.manage', 'people.export', 'people.approve',
   'goods.view', 'goods.manage', 'goods.export', 'goods.approve',
   'metric.view', 'metric.manage', 'metric.export', 'metric.approve',
+  'finance.view', 'finance.manage', 'finance.export', 'finance.approve',
 ] as const
 
 export const ACTION_LABEL: Record<PermissionAction, string> = { read: '查看', write: '管理', approve: '审批', export: '导出' }
+export const SCOPE_DIMENSION_KEYS: ScopeDimension[] = ['region', 'city', 'store', 'warehouse', 'category']
 export const SCOPE_DIMENSION_LABEL: Record<ScopeDimension, string> = {
   region: '区域', city: '城市', store: '门店', warehouse: '仓库', category: '品类',
 }
@@ -194,8 +198,8 @@ export const SENSITIVE_FIELDS = [
 /** 七类角色的默认权限授权，供拖拽赋权与 overview 使用。 */
 export const ROLE_DEFAULT_GRANTS: Record<string, { codes: string[]; dataScope: DataScope; scopeDimensions: ScopeDimension[]; fieldScope: string[] }> = {
   '系统管理员': { codes: [...FUNCTIONAL_PERMISSION_CODES], dataScope: 'all', scopeDimensions: ['region', 'city', 'store', 'warehouse', 'category'], fieldScope: SENSITIVE_FIELDS.map((f) => f.key) },
-  '总部供应链/采购': { codes: ['region.view', 'region.manage', 'region.export', 'region.approve', 'store.view', 'store.export', 'goods.view', 'goods.manage', 'goods.export', 'goods.approve', 'metric.view', 'metric.manage', 'metric.export', 'metric.approve', 'people.view'], dataScope: 'all', scopeDimensions: ['region', 'city', 'store', 'category'], fieldScope: ['purchase_cost', 'supplier_quote', 'contract_price'] },
-  '城市经理': { codes: ['region.view', 'store.view', 'store.manage', 'store.export', 'store.approve', 'people.view', 'people.manage', 'people.approve', 'goods.view', 'goods.manage', 'goods.approve', 'metric.view', 'metric.manage'], dataScope: 'city', scopeDimensions: ['region', 'city', 'store', 'category'], fieldScope: ['purchase_cost'] },
+  '总部供应链/采购': { codes: ['region.view', 'region.manage', 'region.export', 'region.approve', 'store.view', 'store.export', 'goods.view', 'goods.manage', 'goods.export', 'goods.approve', 'metric.view', 'metric.manage', 'metric.export', 'metric.approve', 'finance.view', 'finance.manage', 'finance.export', 'people.view'], dataScope: 'all', scopeDimensions: ['region', 'city', 'store', 'category'], fieldScope: ['purchase_cost', 'supplier_quote', 'contract_price'] },
+  '城市经理': { codes: ['region.view', 'store.view', 'store.manage', 'store.export', 'store.approve', 'people.view', 'people.manage', 'people.approve', 'goods.view', 'goods.manage', 'goods.approve', 'metric.view', 'metric.manage', 'finance.view', 'finance.export'], dataScope: 'city', scopeDimensions: ['region', 'city', 'store', 'category'], fieldScope: ['purchase_cost'] },
   '店长': { codes: ['store.view', 'store.manage', 'people.view', 'people.manage', 'goods.view', 'goods.manage', 'metric.view'], dataScope: 'store', scopeDimensions: ['store', 'category'], fieldScope: [] },
   '门店收货员': { codes: ['store.view', 'goods.view', 'goods.manage', 'people.view'], dataScope: 'store', scopeDimensions: ['store', 'category'], fieldScope: [] },
   '仓库人员': { codes: ['store.view', 'store.manage', 'goods.view', 'goods.manage', 'goods.export', 'metric.view'], dataScope: 'store', scopeDimensions: ['warehouse', 'category'], fieldScope: [] },
@@ -203,7 +207,7 @@ export const ROLE_DEFAULT_GRANTS: Record<string, { codes: string[]; dataScope: D
 }
 
 /** Agent 助理为所有账号标配，开通账号即自动配备，不纳入权限点配置。 */
-export const AGENT_BASELINE_NOTE = 'Agent 助理为所有账号标配，开通账号即拥有，无需配置权限。'
+export const AGENT_BASELINE_NOTE = '智能助理为所有账号标配，开通账号即拥有，无需配置权限。'
 
 export type PermissionSeed = {
   code: string; module: string; name: string; action: PermissionAction; dataScope: DataScope
@@ -239,6 +243,14 @@ export const EXTENDED_PERMISSION_POINTS: PermissionSeed[] = [
   { code: 'goods.approve', module: '货品', name: '审批调拨', action: 'approve', dataScope: 'city', scopeDimensions: dims('store', 'category'), fieldScope: fields(), sensitive: false, description: '审批跨店跨区调拨', preset: true },
   { code: 'metric.export', module: '指标', name: '导出指标', action: 'export', dataScope: 'city', scopeDimensions: dims('region', 'city', 'store'), fieldScope: fields('metric_definition'), sensitive: true, description: '导出指标报表与经营明细', preset: true },
   { code: 'metric.approve', module: '指标', name: '审批指标口径', action: 'approve', dataScope: 'all', scopeDimensions: dims('region', 'city', 'store'), fieldScope: fields(), sensitive: false, description: '审批指标口径变更与目标调整', preset: true },
+]
+
+/** 财务指标权限批次：独立成组，便于按角色最小化授予毛利/营收/成本口径。 */
+export const FINANCE_PERMISSION_POINTS: PermissionSeed[] = [
+  { code: 'finance.view', module: '财务', name: '查看财务指标', action: 'read', dataScope: 'city', scopeDimensions: dims('region', 'city', 'store', 'category'), fieldScope: fields(), sensitive: true, description: '查看营收、毛利、库存金额等财务指标', preset: true },
+  { code: 'finance.manage', module: '财务', name: '管理财务口径', action: 'write', dataScope: 'city', scopeDimensions: dims('region', 'city', 'store', 'category'), fieldScope: fields('metric_definition', 'purchase_cost'), sensitive: true, description: '维护财务指标口径、目标与成本参数', preset: true },
+  { code: 'finance.export', module: '财务', name: '导出财务数据', action: 'export', dataScope: 'city', scopeDimensions: dims('region', 'city', 'store', 'category'), fieldScope: fields('purchase_cost', 'supplier_quote', 'contract_price'), sensitive: true, description: '导出财务指标与经营明细，敏感字段脱敏', preset: true },
+  { code: 'finance.approve', module: '财务', name: '审批财务调整', action: 'approve', dataScope: 'all', scopeDimensions: dims('region', 'city', 'store'), fieldScope: fields(), sensitive: false, description: '审批财务口径变更、预算与金额调整', preset: true },
 ]
 
 export const DATA_SCOPE_RANK: Record<DataScope, number> = { own: 0, store: 1, city: 2, all: 3 }

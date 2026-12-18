@@ -13,7 +13,7 @@ test('登录后主动汇报以任务卡清单呈现，并带优先级与建议�
   await expect(deck).toBeVisible({ timeout: 30000 })
   await expect(deck).toContainText('今日工作清单')
   await expect(deck.locator('.task-card').first()).toBeVisible()
-  await expect(deck.locator('.task-priority').first()).toHaveText(/P[0-3]/)
+  await expect(deck.locator('.task-priority').first()).toHaveText(/特急|紧急|关注|常规/)
   await expect(deck.locator('.task-suggestion').first()).toBeVisible()
   await expect(deck).toContainText('共')
 })

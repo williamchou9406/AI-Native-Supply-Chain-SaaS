@@ -32,7 +32,7 @@ function normalizeIssue(r: ApiIssue, index: number): Issue {
     level,
     badge: level === 'urgent' ? '紧急' : '关注',
     title: r.title || '未命名预警',
-    meta: `${r.locationId || '未知位置'} · ${r.skuId || '多 SKU'}`,
+    meta: `${r.locationId || '未知位置'} · ${r.skuId || '多 商品编码'}`,
     time: `${String(r.detectedAt || '').slice(11, 16)} 发现`,
     diag: r.description || '',
     confidence: typeof r.confidence === 'number' ? r.confidence : 0,
@@ -46,7 +46,7 @@ function normalizeIssue(r: ApiIssue, index: number): Issue {
 }
 
 export function useIssues() {
-  const [issues, setIssues] = useState<Issue[]>(mockIssues)
+  const [issues, setIssues] = useState<Issue[]>(USE_API ? [] : mockIssues)
   const [loading, setLoading] = useState(USE_API)
   const [error, setError] = useState('')
 
@@ -71,9 +71,13 @@ export function useIssues() {
             }
           } catch (e) { console.error('预取方案失败', e) }
         }))
-        if (active) setIssues(mapped.length ? mapped : mockIssues)
+        if (active) setIssues(mapped)
       })
-      .catch((e) => { if (active) { console.error('获取预警失败，回退 mock', e); setError('API 不可用，使用演示数据') } })
+      .catch((e) => {
+        console.error('获取预警失败', e)
+        // 不再静默回退到演示数据：失败时明确提示，避免把演示数据伪装为真实业务数据。
+        if (active) setError('预警数据加载失败，请稍后重试')
+      })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])

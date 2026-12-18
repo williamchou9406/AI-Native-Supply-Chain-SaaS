@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent } from 'react'
 import { useAgentStore } from '../store/agent'
 import { useAvatarStore } from '../store/avatar'
 import { useUIStore } from '../store/ui'
-import { AvatarCanvas } from '../features/avatar/AvatarCanvas'
-import AvatarConfigPanel from '../features/avatar/AvatarConfigPanel'
-import AgentDrawer from '../features/home/AgentDrawer'
+import { AvatarFallback } from '../features/avatar/AvatarFallback'
 import { api } from '../api/client'
+
+// 3D 数字人（three/R3F/drei）按需懒加载，避免进入首屏主包；首帧先展示轻量降级形象。
+const AvatarCanvas = lazy(() => import('../features/avatar/AvatarCanvas').then((m) => ({ default: m.AvatarCanvas })))
+const AvatarConfigPanel = lazy(() => import('../features/avatar/AvatarConfigPanel'))
+const AgentDrawer = lazy(() => import('../features/home/AgentDrawer'))
 
 interface Position { x: number; y: number }
 const POS_KEY = 'supply_agent_float_pos'
@@ -69,10 +72,16 @@ export default function FloatingAgentHost() {
   const [configured, setConfigured] = useState(() => typeof window !== 'undefined' && window.localStorage?.getItem('supply_agent_configured') === '1')
   const [position, setPosition] = useState<Position>(loadPosition)
   const [dragging, setDragging] = useState(false)
+  const [ready3d, setReady3d] = useState(false)
   const positionRef = useRef<Position>(position)
   const dragRef = useRef({ active: false, moved: false, startX: 0, startY: 0, originX: 0, originY: 0 })
 
   useEffect(() => { loadFromServer() }, [loadFromServer])
+  useEffect(() => {
+    // 延迟挂载 3D 场景：先完成首屏绘制，再按需拉取 three 相关代码块与模型
+    const timer = window.setTimeout(() => setReady3d(true), 1200)
+    return () => window.clearTimeout(timer)
+  }, [])
   useEffect(() => {
     const handler = () => setConfigured(true)
     window.addEventListener('agent-configured', handler)
@@ -141,14 +150,28 @@ export default function FloatingAgentHost() {
           <button className={`floating-agent-btn ${dragging ? 'dragging' : ''}`} data-testid="floating-agent-button"
             onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={finishDrag} onPointerCancel={finishDrag}
             aria-label={`拖动或点击唤起 ${config.name} 智能助理`}>
-            <AvatarCanvas config={config} state={humanState} height={78} interactive />
+            <span className="avatar-slot">
+              {ready3d ? (
+                <Suspense fallback={<AvatarFallback config={config} state={humanState} height={78} />}>
+                  <AvatarCanvas config={config} state={humanState} height={78} interactive />
+                </Suspense>
+              ) : <AvatarFallback config={config} state={humanState} height={78} />}
+            </span>
             <span className="floating-agent-name">{config.name}</span>
           </button>
           <span className="floating-agent-hint">拖动 / 点击对话</span>
         </div>
       )}
-      {drawerOpen && <AgentDrawer />}
-      {configOpen && <AvatarConfigPanel />}
+      {drawerOpen && (
+        <Suspense fallback={null}>
+          <AgentDrawer />
+        </Suspense>
+      )}
+      {configOpen && (
+        <Suspense fallback={null}>
+          <AvatarConfigPanel />
+        </Suspense>
+      )}
     </>
   )
 }

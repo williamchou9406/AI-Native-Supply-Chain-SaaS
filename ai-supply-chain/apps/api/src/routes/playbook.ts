@@ -3,15 +3,16 @@ import { z } from 'zod'
 import { ok, fail } from '../http'
 import { authMiddleware } from '../middleware/auth'
 import { db } from '../db'
-import { industries, sceneOrder } from '../modules/catalog/catalogFixtures'
+import { industries, sceneGroups, sceneOrder } from '../modules/catalog/catalogFixtures'
+import { buildSceneCalendar } from '../modules/catalog/sceneCalendar'
 import { recordEvent } from '../modules/memory/behaviorEventService'
 
 export const playbookRouter = Router()
 playbookRouter.use(authMiddleware)
 
-interface ScenePreference { name: string; hidden: boolean; custom?: boolean }
+interface ScenePreference { name: string; hidden: boolean; custom?: boolean; month?: number }
 
-const REMOVED_SCENES = new Set(['突发抢购'])
+const REMOVED_SCENES = new Set(['突发抢购', '跨年', '节假日'])
 const defaults = (): ScenePreference[] => sceneOrder.map((name) => ({ name, hidden: false, custom: false }))
 
 const updateSchema = z.object({
@@ -19,6 +20,7 @@ const updateSchema = z.object({
     name: z.string().min(1).max(24),
     hidden: z.boolean(),
     custom: z.boolean().optional(),
+    month: z.number().int().min(0).max(12).optional(),
   })).min(1).max(80),
 })
 
@@ -28,23 +30,30 @@ async function loadScenes(tenantId: string, userId: string): Promise<ScenePrefer
   )
   if (!rows.length) return defaults()
   try {
-    const saved = (JSON.parse(rows[0].scenes) as ScenePreference[]).filter((item) => !REMOVED_SCENES.has(item.name))
-    const names = new Set(saved.map((item) => item.name))
-    return [...saved, ...defaults().filter((item) => !names.has(item.name))]
+    const parsed = (JSON.parse(rows[0].scenes) as ScenePreference[]).filter((item) => !REMOVED_SCENES.has(item.name))
+    // 去重（按名称忽略大小写），旧数据里重复的标签只保留第一条
+    const seen = new Set<string>()
+    const saved = parsed.filter((item) => {
+      const key = item.name.trim().toLowerCase()
+      if (!key || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    return [...saved, ...defaults().filter((item) => !seen.has(item.name.toLowerCase()))]
   } catch {
     return defaults()
   }
 }
 
 playbookRouter.get('/scenes', async (req, res) => {
-  ok(res, { scenes: await loadScenes(req.user!.tenantId, req.user!.id), available: sceneOrder })
+  ok(res, { scenes: await loadScenes(req.user!.tenantId, req.user!.id), available: sceneOrder, groups: sceneGroups })
 })
 
 playbookRouter.put('/scenes', async (req, res) => {
   const parsed = updateSchema.safeParse(req.body)
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
 
-  const scenes = parsed.data.scenes.map((item) => ({ name: item.name.trim(), hidden: item.hidden, custom: !!item.custom }))
+  const scenes = parsed.data.scenes.map((item) => ({ name: item.name.trim(), hidden: item.hidden, custom: !!item.custom, ...(item.month !== undefined ? { month: item.month } : {}) }))
   const names = new Set<string>()
   for (const item of scenes) {
     const normalized = item.name.toLowerCase()
@@ -79,7 +88,13 @@ playbookRouter.put('/scenes', async (req, res) => {
       VALUES(?,?,?,?,?,?,?,?,?,?)`, [crypto.randomUUID(), req.user!.tenantId, req.user!.id, 'preference', summary, 'active', 1, 0.9, '[]', now])
   }
 
-  ok(res, { scenes, available: sceneOrder, memory: summary })
+  ok(res, { scenes, available: sceneOrder, groups: sceneGroups, memory: summary })
+})
+
+playbookRouter.get('/calendar', (req, res) => {
+  const date = typeof req.query.date === 'string' ? req.query.date : undefined
+  const month = req.query.month !== undefined ? Number(req.query.month) : undefined
+  ok(res, buildSceneCalendar(date, month))
 })
 
 playbookRouter.get('/industry', async (req, res) => {

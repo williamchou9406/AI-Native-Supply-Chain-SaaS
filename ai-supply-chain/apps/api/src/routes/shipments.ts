@@ -3,6 +3,7 @@ import { db } from '../db'
 import { ok, fail } from '../http'
 import { authMiddleware } from '../middleware/auth'
 import { resolveScope, type ScopeInfo } from '../modules/auth/scopeService'
+import { normalizeShipmentItems } from './catalog'
 
 export const shipmentsRouter = Router()
 shipmentsRouter.use(authMiddleware)
@@ -15,10 +16,15 @@ function scopeClause(scope: ScopeInfo): { sql: string; params: string[] } {
 }
 
 function toShipment(r: Record<string, unknown>) {
+  const items = normalizeShipmentItems(String(r.items || '[]'), {
+    sku: String(r.sku || ''), quantity: Number(r.quantity || 0), temperature: r.temperature === null || r.temperature === undefined ? null : Number(r.temperature),
+  })
+  const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0)
   return {
     id: r.id, code: r.code, from: r.from_loc, to: r.to_loc, sku: r.sku,
-    quantity: r.quantity, progress: r.progress, eta: r.eta, status: r.status,
+    quantity: totalQuantity || r.quantity, progress: r.progress, eta: r.eta, status: r.status,
     temperature: r.temperature, checkpoints: JSON.parse(r.checkpoints as string),
+    items, itemCount: items.length, totalQuantity: totalQuantity || Number(r.quantity || 0),
     synthetic: r.synthetic === 1,
   }
 }

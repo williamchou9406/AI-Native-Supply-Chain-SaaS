@@ -11,3 +11,9 @@ export async function audit(actor: { id: string; tenantId: string; name: string 
     console.error('审计记录写入失败', action, error)
   }
 }
+
+/** 审计留存 90 天：清理早于保留窗口的记录（由每日维护任务调用）。 */
+export async function cleanupAuditRecords(retentionDays = 90) {
+  const cutoff = new Date(Date.now() - retentionDays * 86_400_000).toISOString()
+  await db.execute('DELETE FROM audit_records WHERE occurred_at < ?', [cutoff])
+}

@@ -243,7 +243,7 @@ export default function OrgTree({ nodes, assignees, selectedUserId, currentUserI
         <span className="legend-sep" />
         <span className="legend-item"><i className="legend-primary" />主负责人</span>
         <span className="legend-item"><i className="legend-deputy" />协作成员</span>
-        <span className="legend-hint">Ctrl + 滚轮缩放 · 拖入人员赋权</span>
+        <span className="legend-hint">控制键 + 滚轮缩放 · 拖入人员赋权</span>
       </div>
     </div>
   )

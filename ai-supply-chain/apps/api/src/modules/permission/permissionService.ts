@@ -2,7 +2,7 @@ import { db } from '../../db'
 import { audit } from '../audit/auditService'
 import type { AuthUser } from '../../middleware/auth'
 import {
-  DEFAULT_PERMISSION_POINTS, EXTENDED_PERMISSION_POINTS, ROLE_DEFAULT_GRANTS, DATA_SCOPE_RANK,
+  DEFAULT_PERMISSION_POINTS, EXTENDED_PERMISSION_POINTS, FINANCE_PERMISSION_POINTS, ROLE_DEFAULT_GRANTS, DATA_SCOPE_RANK,
   type PermissionPoint, type RolePermission, type ScenarioGrant, type EffectivePermission,
   type DataScope, type ScopeDimension,
 } from './permissionTypes'
@@ -74,6 +74,18 @@ export async function ensurePermissionPoints(tenantId: string): Promise<Permissi
       )
     }
   })
+  await seedOnce(tenantId, 'points-finance', async () => {
+    const now = new Date().toISOString()
+    for (const [index, point] of FINANCE_PERMISSION_POINTS.entries()) {
+      await db.execute(
+        `INSERT OR IGNORE INTO permission_points(id,tenant_id,code,module,name,action,data_scope,sensitive,scope_dimensions,field_scope,description,is_preset,sort_order,created_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [crypto.randomUUID(), tenantId, point.code, point.module, point.name, point.action, point.dataScope,
+          point.sensitive ? 1 : 0, JSON.stringify(point.scopeDimensions), JSON.stringify(point.fieldScope),
+          point.description, point.preset ? 1 : 0, 200 + index, now],
+      )
+    }
+  })
   await seedOnce(tenantId, 'roles-prd', async () => {
     const existing = await db.query<{ role: string }>('SELECT role FROM role_permissions WHERE tenant_id=?', [tenantId])
     const seeded = new Set(existing.map((r) => r.role))
@@ -101,35 +113,36 @@ export async function listPermissionPoints(tenantId: string): Promise<Permission
 }
 
 export async function listRolePermissions(tenantId: string): Promise<RolePermission[]> {
-  const rows = await db.query<{ role: string; permission_code: string; data_scope: string; scope_names: string; scope_dimensions?: string; field_scope?: string }>(
-    'SELECT role,permission_code,data_scope,scope_names,scope_dimensions,field_scope FROM role_permissions WHERE tenant_id=?', [tenantId],
+  const rows = await db.query<{ role: string; permission_code: string; data_scope: string; scope_names: string; scope_dimensions?: string; field_scope?: string; category_scope?: string }>(
+    'SELECT role,permission_code,data_scope,scope_names,scope_dimensions,field_scope,category_scope FROM role_permissions WHERE tenant_id=?', [tenantId],
   )
   return rows.map((row) => ({
     role: row.role, permissionCode: row.permission_code, dataScope: row.data_scope as DataScope,
     scopeNames: safeJson(row.scope_names),
     scopeDimensions: safeJson(row.scope_dimensions || '[]') as ScopeDimension[], fieldScope: safeJson(row.field_scope || '[]'),
+    categoryScope: safeJson(row.category_scope || '[]'),
   }))
 }
 
 /** 批量设置某角色的权限点（覆盖式），并递增用户 token_version 使旧凭证失效。 */
 export async function setRolePermissions(
   actor: AuthUser, role: string, codes: string[], dataScope: DataScope, scopeNames: string[] = [],
-  scopeDimensions: ScopeDimension[] = [], fieldScope: string[] = [],
+  scopeDimensions: ScopeDimension[] = [], fieldScope: string[] = [], categoryScope: string[] = [],
 ): Promise<RolePermission[]> {
   const tenantId = actor.tenantId
   const points = await listPermissionPoints(tenantId)
   const valid = new Set(points.map((p) => p.code))
   const accepted = [...new Set(codes)].filter((code) => valid.has(code))
   // 指标管理/导出/审批权限决定金额权限：移除后必须同步撤销该角色用户的金额标志。
-  const amountGranted = accepted.some((code) => ['metric.manage', 'metric.export', 'metric.approve'].includes(code))
+  const amountGranted = accepted.some((code) => ['metric.manage', 'metric.export', 'metric.approve', 'finance.view', 'finance.manage', 'finance.export', 'finance.approve'].includes(code))
   await db.transaction(async (tx) => {
     await tx.execute('DELETE FROM role_permissions WHERE tenant_id=? AND role=?', [tenantId, role])
     const now = new Date().toISOString()
     for (const code of accepted) {
       await tx.execute(
-        `INSERT INTO role_permissions(id,tenant_id,role,permission_code,data_scope,scope_names,scope_dimensions,field_scope,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO role_permissions(id,tenant_id,role,permission_code,data_scope,scope_names,scope_dimensions,field_scope,category_scope,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
         [crypto.randomUUID(), tenantId, role, code, dataScope, JSON.stringify(scopeNames),
-          JSON.stringify(scopeDimensions), JSON.stringify(fieldScope), now],
+          JSON.stringify(scopeDimensions), JSON.stringify(fieldScope), JSON.stringify(categoryScope), now],
       )
     }
     await tx.execute(
@@ -217,7 +230,7 @@ export async function effectivePermissions(
   for (const row of roleRows) {
     if (DATA_SCOPE_RANK[row.data_scope as DataScope] > DATA_SCOPE_RANK[dataScope]) dataScope = row.data_scope as DataScope
   }
-  const amountPermission = ['metric.view', 'metric.manage', 'metric.export', 'metric.approve'].some((c) => codes.has(c))
+  const amountPermission = ['metric.view', 'metric.manage', 'metric.export', 'metric.approve', 'finance.view', 'finance.manage', 'finance.export', 'finance.approve'].some((c) => codes.has(c))
   return { codes: [...codes], dataScope, locationIds: [], allLocations: dataScope === 'all', amountPermission }
 }
 

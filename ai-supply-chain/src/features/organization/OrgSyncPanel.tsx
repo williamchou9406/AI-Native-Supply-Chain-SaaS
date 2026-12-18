@@ -1,93 +1,99 @@
 import { useState } from 'react'
-import type { OrgNode, OrgMapping, OaConnector, OaProvider } from './orgTypes'
-import { syncOrg, saveOrgMapping } from '../../api/organization'
+import { Info, RefreshCw } from 'lucide-react'
+import type { OrgNode, OaConnector, OaProvider } from './orgTypes'
+import { syncOrg } from '../../api/organization'
 import { SectionBlock } from './DashboardDetailDrawer'
-import { ASSIGNABLE_ROLES } from './roleOptions'
+import { Notice } from '../../components/ui'
 
-const ROLES = ASSIGNABLE_ROLES
+const PROVIDER_ORDER: OaProvider[] = ['feishu', 'dingtalk', 'wecom', 'oss']
+const PROVIDER_LABEL: Record<OaProvider, string> = { feishu: '飞书', dingtalk: '钉钉', wecom: '企业微信', oss: '其他办公系统' }
+const KIND_LABEL: Record<string, string> = { department: '部门', role: '角色', member: '成员' }
 
 export default function OrgSyncPanel({
-  nodes, mappings, connectors, onChanged,
+  nodes, connectors, onChanged,
 }: {
   nodes: OrgNode[]
-  mappings: OrgMapping[]
   connectors: OaConnector[]
   onChanged: () => void
 }) {
   const [provider, setProvider] = useState<OaProvider>('feishu')
   const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState('')
-  const [mapRole, setMapRole] = useState('')
-  const [mapInternal, setMapInternal] = useState(ROLES[0])
-  const [mapScope, setMapScope] = useState('')
+  const [note, setNote] = useState<{ text: string; kind: 'success' | 'error' | 'info' } | null>(null)
 
+  const connector = connectors.find((c) => c.provider === provider)
   const connected = connectors.filter((c) => c.status === 'connected')
   const visibleNodes = nodes.filter((n) => n.provider === provider)
-
-  const doSync = async () => {
-    const connector = connectors.find((c) => c.provider === provider)
-    if (!connector || connector.status !== 'connected') { setNote('该 OA 尚未完成授权，请先在授权中心连接。'); return }
-    setBusy(true); setNote('')
-    try {
-      const result = await syncOrg(provider)
-      setNote(`同步完成：${result.nodes.length} 个组织节点。`)
-      onChanged()
-    } catch (e) { console.error('组织同步失败', e); setNote('同步失败，已保留上次组织快照。') }
-    finally { setBusy(false) }
+  const counts = {
+    department: visibleNodes.filter((n) => n.kind === 'department').length,
+    role: visibleNodes.filter((n) => n.kind === 'role').length,
+    member: visibleNodes.filter((n) => n.kind === 'member').length,
   }
 
-  const doMap = async () => {
-    if (!mapRole.trim()) { setNote('请填写外部角色名称。'); return }
-    setBusy(true)
+  const doSync = async () => {
+    if (!connector || connector.status !== 'connected') {
+      setNote({ kind: 'error', text: `${PROVIDER_LABEL[provider]}尚未完成授权：请先在本页上方「办公系统授权中心」点击「发起授权」并完成回调，再回来同步。` })
+      return
+    }
+    setBusy(true); setNote(null)
     try {
-      await saveOrgMapping({ provider, externalRole: mapRole.trim(), internalRole: mapInternal, scope: mapScope.trim() })
-      setNote(`已保存映射：${mapRole} → ${mapInternal}。`)
-      setMapRole(''); setMapScope(''); onChanged()
-    } catch (e) { console.error('保存映射失败', e); setNote('保存映射失败，请重试。') }
-    finally { setBusy(false) }
+      const result = await syncOrg(provider)
+      setNote({ kind: 'success', text: `同步完成：已获取 ${result.nodes.length} 个组织节点（部门 ${result.nodes.filter((n) => n.kind === 'department').length} / 角色 ${result.nodes.filter((n) => n.kind === 'role').length} / 成员 ${result.nodes.filter((n) => n.kind === 'member').length}）。` })
+      onChanged()
+    } catch (e) {
+      console.error('组织同步失败', e)
+      setNote({ kind: 'error', text: '同步失败，已保留上次组织快照，请稍后重试。' })
+    } finally { setBusy(false) }
   }
 
   return (
-    <SectionBlock title="组织架构（外部同步）" icon="🌳"
-      extra={<span className="st mute">标准架构请在组织架构图手动编辑或 Excel 导入</span>}>
+    <SectionBlock title="组织同步（外部办公系统）" icon="🌳"
+      extra={<span className="st mute">开发阶段：不对接真实第三方办公系统</span>}>
+      <div className="org-sync-intro">
+        <Info size={14} aria-hidden="true" />
+        <div>
+          <b>组织同步怎么用</b>
+          <p>① 在「办公系统授权中心」完成某来源的演示授权；② 回到这里选择同一来源并点击「手动同步」，生成外部组织快照。若使用标准组织架构，请直接在组织架构图编辑节点，或使用下方「批量导入导出」（角色权限统一在权限矩阵配置，原「外部角色 → 本系统权限映射」已下线，避免两套映射冲突）。</p>
+        </div>
+      </div>
+
       <div className="org-sync-bar">
-        <label>OA 来源
-          <select value={provider} onChange={(e) => setProvider(e.target.value as OaProvider)}>
-            {(['feishu', 'dingtalk', 'wecom', 'oss'] as OaProvider[]).map((p) => (
-              <option key={p} value={p}>{p === 'feishu' ? '飞书' : p === 'dingtalk' ? '钉钉' : p === 'wecom' ? '企业微信' : '其他 OA / OSS'}</option>
-            ))}
+        <label>办公系统来源
+          <select value={provider} onChange={(e) => { setProvider(e.target.value as OaProvider); setNote(null) }}>
+            {PROVIDER_ORDER.map((p) => {
+              const c = connectors.find((item) => item.provider === p)
+              return <option key={p} value={p}>{PROVIDER_LABEL[p]}（{c?.status === 'connected' ? '已连接' : c?.status === 'authorizing' ? '授权中' : '未授权'}）</option>
+            })}
           </select>
         </label>
-        <button className="org-btn primary" disabled={busy} onClick={doSync}>手动同步</button>
-        <span className="st mute">仅授权后可同步 · 保留外部组织原规则</span>
-        {connected.length === 0 && <span className="st warn">尚无已连接 OA</span>}
+        <button type="button" className="org-btn primary" disabled={busy} onClick={() => void doSync()}>
+          <RefreshCw size={13} aria-hidden="true" /> {busy ? '同步中…' : '手动同步'}
+        </button>
+        <span className={`st ${connector?.status === 'connected' ? 'ok' : 'warn'}`}>
+          {connector?.status === 'connected' ? `${PROVIDER_LABEL[provider]} 已授权 · 可同步` : `${PROVIDER_LABEL[provider]} 未授权 · 请先到 办公系统授权中心完成授权`}
+        </span>
+        {connected.length === 0 && <span className="st mute">当前尚无已连接办公系统</span>}
       </div>
-      {note && <div className="org-guide-note">{note}</div>}
+
+      {note && <Notice kind={note.kind}>{note.text}</Notice>}
+
+      {visibleNodes.length > 0 && (
+        <div className="org-sync-summary">
+          <span>快照节点 {visibleNodes.length} 个</span>
+          <span>部门 {counts.department}</span>
+          <span>角色 {counts.role}</span>
+          <span>成员 {counts.member}</span>
+        </div>
+      )}
       <div className="tree org-tree-external">
-        {visibleNodes.length === 0 && <div className="side-note">暂无该来源的组织快照，请先授权并手动同步。</div>}
+        {visibleNodes.length === 0 && <div className="side-note">暂无该来源的组织快照。完成上方授权后点击「手动同步」即可生成。</div>}
         {visibleNodes.map((n) => (
           <div key={n.id} className={`node ${n.kind === 'member' ? 'l3' : n.kind === 'role' ? 'l2' : ''}`}>
             {n.kind === 'department' ? '🏢' : n.kind === 'role' ? '🎭' : '👤'} {n.externalName}
-            <span className="st mute">{n.kind === 'department' ? '部门' : n.kind === 'role' ? '角色' : '成员'}</span>
+            <span className="st mute">{KIND_LABEL[n.kind] || n.kind}</span>
           </div>
         ))}
       </div>
-      <div className="org-map-form">
-        <div className="org-guide-title">外部角色 → 本系统权限映射（参与数据范围判定）</div>
-        <input value={mapRole} onChange={(e) => setMapRole(e.target.value)} placeholder="外部角色名称，如 华东区经理" aria-label="外部角色名称" />
-        <select value={mapInternal} onChange={(e) => setMapInternal(e.target.value)} aria-label="本系统角色">
-          {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-        </select>
-        <input value={mapScope} onChange={(e) => setMapScope(e.target.value)} placeholder="数据范围，如 杭州市 / 全租户数据" aria-label="数据范围" />
-        <button className="org-btn primary" disabled={busy} onClick={doMap}>保存映射</button>
-      </div>
-      <div className="org-map-list">
-        {mappings.filter((m) => m.provider === provider).map((m) => (
-          <div className="org-map-row" key={m.id}>
-            <span>{m.externalRole}</span><span>→</span><b>{m.internalRole}</b><span className="st info">{m.scope || '默认范围'}</span>
-          </div>
-        ))}
-      </div>
+      <div className="side-note">外部组织快照仅作参考，不会直接改变本系统角色权限；赋权请通过组织树拖拽、权限矩阵或批量导入完成。</div>
     </SectionBlock>
   )
 }

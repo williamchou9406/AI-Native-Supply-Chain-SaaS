@@ -81,7 +81,7 @@ export type TaskCardPriority = 'urgent' | 'high' | 'mid' | 'low'
 export type TaskCardKind = 'issue' | 'task' | 'expiry' | 'finance' | 'memory' | 'inspection'
 export type TaskCardStatus = 'pending' | 'running' | 'awaiting_confirm' | 'done' | 'failed'
 
-/** 主动型 Agent 的任务卡：登录后按优先级呈现，点击即触发执行。 */
+/** 主动型智能助理的任务卡：登录后按优先级呈现，点击即触发执行。 */
 export interface AgentTaskCard {
   id: string
   kind: TaskCardKind
@@ -108,7 +108,7 @@ export interface AgentMessage {
   toolCalls?: { id: string; name: string; risk: string; argsSummary: string; status: string; result?: string }[]
   plans?: PlanView[]
   confirmation?: { id: string; title: string; message: string; argsSummary: string; planId?: string; stage?: 'plan' | 'execute' | 'revision'; checklist?: import('./contracts').ConfirmationChecklistItem[] }
-  taskCards?: AgentTaskCard[]
+  taskCards?:AgentTaskCard[]
 }
 
 export interface InsightCard {

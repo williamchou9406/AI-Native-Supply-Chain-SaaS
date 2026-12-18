@@ -1,5 +1,5 @@
 import type { ImportBatch } from '../../contracts'
-import { mapHeaders, validateRows, type RecordType, type ValidatedResult } from './schema'
+import { formMeta, mapHeaders, schemas, validateRows, type RecordType, type ValidatedResult } from './schema'
 
 export interface ParseResult extends ValidatedResult {
   batch: ImportBatch
@@ -21,12 +21,12 @@ function buildBatch(
     rowCount,
     accepted,
     rejected,
-    mappingVersion: 'v2.3',
+    mappingVersion: 'ingest-v2.4',
     errors,
   }
 }
 
-/** 解析 Excel/CSV 文件为统一记录，经字段映射与校验后返回批次回执。 */
+/** 解析 电子表格/表格文件 文件为统一记录，经字段映射与校验后返回批次回执（离线/本地校验路径）。 */
 export function parseExcelFile(file: File, type: RecordType): Promise<ParseResult> {
   return new Promise((resolve) => {
     const batchId = `IMP-${Date.now()}`
@@ -39,18 +39,34 @@ export function parseExcelFile(file: File, type: RecordType): Promise<ParseResul
       try {
         workbook = XLSX.read(data, { type: 'array' })
       } catch (e) {
-        console.error('Excel 解析失败', e)
-        resolve({
-          accepted: [],
-          errors: [{ row: 1, field: '文件', reason: '无法解析文件格式' }],
-          headers: [],
-          batch: buildBatch(batchId, 'excel', 0, 0, 1, [{ row: 1, field: '文件', reason: '无法解析文件格式' }]),
-        })
+        console.error('电子表格解析失败', e)
+        const errs = [{ row: 1, field: '文件', reason: '无法解析文件格式' }]
+        resolve({ accepted: [], errors: errs, headers: [], batch: buildBatch(batchId, 'excel', 0, 0, 1, errs) })
         return
       }
 
-      const sheet = workbook.Sheets[workbook.SheetNames[0]]
+      const meta = formMeta[type]
+      const sheet = workbook.Sheets[meta.sheetName] || workbook.Sheets[workbook.SheetNames[0]]
       const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' })
+      const fieldTypes = schemas[type].map((field) => field.type)
+      const pad = (n: number) => String(n).padStart(2, '0')
+      const normalizeCell = (cell: unknown, index: number): unknown => {
+        const fieldType = fieldTypes[index]
+        if (!fieldType || (fieldType !== 'date' && fieldType !== 'datetime')) return cell
+        if (typeof cell === 'number' && Number.isFinite(cell)) {
+          const parsed = XLSX.SSF.parse_date_code(cell)
+          if (parsed && parsed.y) {
+            const date = `${parsed.y}-${pad(parsed.m)}-${pad(parsed.d)}`
+            return fieldType === 'datetime' ? `${date} ${pad(parsed.H)}:${pad(parsed.M)}` : date
+          }
+        }
+        if (cell instanceof Date && !Number.isNaN(cell.getTime())) {
+          const date = `${cell.getFullYear()}-${pad(cell.getMonth() + 1)}-${pad(cell.getDate())}`
+          return fieldType === 'datetime' ? `${date} ${pad(cell.getHours())}:${pad(cell.getMinutes())}` : date
+        }
+        return cell
+      }
+      const normalizedRows = rawRows.map((row) => (Array.isArray(row) ? row.map((cell, index) => normalizeCell(cell, index)) : row))
 
       if (rawRows.length < 2) {
         const errs = [{ row: 1, field: '文件', reason: '文件无数据行' }]
@@ -58,9 +74,14 @@ export function parseExcelFile(file: File, type: RecordType): Promise<ParseResul
         return
       }
 
-      const headers = (rawRows[0] as unknown[]).map(String)
+      const headers = (normalizedRows[0] as unknown[]).map((h) => String(h ?? '').trim())
+      if (headers.length !== meta.headers.length || headers.some((h, i) => h !== meta.headers[i])) {
+        const errs = [{ row: 1, field: '文件', reason: `表头不匹配：${meta.label} 模板列顺序应为「${meta.headers.join(' / ')}」` }]
+        resolve({ accepted: [], errors: errs, headers, batch: buildBatch(batchId, 'excel', 0, 0, 0, errs) })
+        return
+      }
       const headerMap = mapHeaders(type, headers)
-      const dataRows = rawRows.slice(1) as unknown[][]
+      const dataRows = (normalizedRows.slice(1) as unknown[][]).filter((cells) => cells.some((c) => String(c ?? '').trim() !== ''))
 
       const mapped = dataRows.map((cells) => {
         const obj: Record<string, unknown> = {}

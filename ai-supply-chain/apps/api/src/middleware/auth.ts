@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Request, Response, NextFunction } from 'express'
 import { config } from '../config'
 import { db } from '../db'
+import { ROLE_DEFAULT_GRANTS, SENSITIVE_FIELDS } from '../modules/permission/permissionTypes'
 
 const ISSUER = 'supply-ai-api'
 const AUDIENCE = 'supply-ai-web'
@@ -18,6 +19,10 @@ export interface AuthUser {
   permissionCodes?: string[]
   /** 是否已显式配置细粒度权限（区分「未配置」与「显式清空」）。 */
   permissionsConfigured?: boolean
+  /** 允许查看的敏感字段 key（field_scope 聚合）；未配置时回退角色默认。 */
+  fieldScope?: string[]
+  /** 品类范围（category_scope 聚合）；空数组表示不限品类。 */
+  categoryScope?: string[]
   /** 凭证版本：权限变更后递增，使旧 token 失效。 */
   tokenVersion?: number
 }
@@ -52,37 +57,53 @@ export interface AuthContext {
   permissionCodes: string[]
   permissionsConfigured: boolean
   amountPermission: boolean
+  fieldScope: string[]
+  categoryScope: string[]
 }
 
-/** 聚合角色绑定、生效场景授权与节点赋权，产出鉴权上下文。 */
+/** 聚合角色绑定、生效场景授权与节点赋权，产出鉴权上下文（权限码 + 字段范围 + 品类范围）。 */
 export async function loadAuthContext(
   tenantId: string, role: string, userId: string, dbAmountPermission: boolean,
 ): Promise<AuthContext> {
   const [permRows, scenarioRows, nodeRows] = await Promise.all([
-    db.query<{ permission_code: string }>(
-      'SELECT permission_code FROM role_permissions WHERE tenant_id=? AND role=?', [tenantId, role],
+    db.query<{ permission_code: string; field_scope?: string; category_scope?: string }>(
+      'SELECT permission_code,field_scope,category_scope FROM role_permissions WHERE tenant_id=? AND role=?', [tenantId, role],
     ),
     db.query<{ permission_codes: string }>(
       'SELECT permission_codes FROM scenario_grants WHERE tenant_id=? AND enabled=1 AND effective_from<=? AND effective_to>=?',
       [tenantId, new Date().toISOString(), new Date().toISOString()],
     ),
-    db.query<{ permission_codes: string }>(
-      'SELECT permission_codes FROM node_assignees WHERE tenant_id=? AND user_id=?', [tenantId, userId],
+    db.query<{ permission_codes: string; field_scope?: string; category_scope?: string }>(
+      'SELECT permission_codes,field_scope,category_scope FROM node_assignees WHERE tenant_id=? AND user_id=?', [tenantId, userId],
     ),
   ])
   const codes = new Set<string>()
   permRows.forEach((r) => codes.add(r.permission_code))
   scenarioRows.forEach((r) => parseCodeList(r.permission_codes).forEach((c) => codes.add(c)))
   nodeRows.forEach((r) => parseCodeList(r.permission_codes).forEach((c) => codes.add(c)))
+  const permissionsConfigured = permRows.length > 0 || scenarioRows.length > 0 || nodeRows.length > 0
+
+  const fieldSet = new Set<string>()
+  for (const row of [...permRows, ...nodeRows]) parseCodeList(row.field_scope).forEach((key) => fieldSet.add(key))
+  if (!permissionsConfigured) {
+    for (const key of ROLE_DEFAULT_GRANTS[role]?.fieldScope || []) fieldSet.add(key)
+  }
+  if (role === '系统管理员') for (const field of SENSITIVE_FIELDS) fieldSet.add(field.key)
+
+  const categorySet = new Set<string>()
+  for (const row of [...permRows, ...nodeRows]) parseCodeList(row.category_scope).forEach((cat) => categorySet.add(cat))
+
   const roleConfigured = permRows.length > 0
-  const amountFromCodes = ['metric.manage', 'metric.export', 'metric.approve'].some((c) => codes.has(c))
+  const amountFromCodes = ['metric.manage', 'metric.export', 'metric.approve', 'finance.view', 'finance.manage', 'finance.export', 'finance.approve'].some((c) => codes.has(c))
   const legacyAmount = ['城市经理', '供应链计划', '系统管理员'].includes(role) || dbAmountPermission
   return {
     permissionCodes: [...codes],
-    permissionsConfigured: roleConfigured || scenarioRows.length > 0 || nodeRows.length > 0,
+    permissionsConfigured,
     amountPermission: roleConfigured
       ? amountFromCodes || dbAmountPermission
       : legacyAmount || amountFromCodes,
+    fieldScope: [...fieldSet],
+    categoryScope: [...categorySet],
   }
 }
 
@@ -131,6 +152,8 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
       amountPermission: authContext.amountPermission,
       permissionCodes: authContext.permissionCodes,
       permissionsConfigured: authContext.permissionsConfigured,
+      fieldScope: authContext.fieldScope,
+      categoryScope: authContext.categoryScope,
       tokenVersion: Number(user.token_version ?? 0),
     }
     if (payload.ver !== authVersion(current)) {
@@ -211,6 +234,8 @@ export async function findUserByName(identifier: string): Promise<(AuthUser & { 
     amountPermission: authContext.amountPermission,
     permissionCodes: authContext.permissionCodes,
     permissionsConfigured: authContext.permissionsConfigured,
+    fieldScope: authContext.fieldScope,
+    categoryScope: authContext.categoryScope,
     tokenVersion: Number(r.token_version ?? 0),
   }
 }

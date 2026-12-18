@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import type { AgentMessage, AgentTaskCard, HumanState, InsightCard } from '../types'
-import type { AgentTurnResponse } from '../contracts'
+import type {AgentMessage,AgentTaskCard, HumanState, InsightCard } from '../types'
+import type {AgentTurnResponse } from '../contracts'
 import { confirmAgentAction, getBriefing, sendAgentMessage, trackBehavior, type ConfirmOptions } from '../api/client'
 import { latencyBucket, latencyLabel, reminderText } from '../utils/behavior'
 import { deckLeadText, greetingText, localCardReply } from '../utils/personaCopy'
@@ -16,7 +16,7 @@ interface BriefingResult {
   memories: BriefingRow[]
   finance?: { current?: { amount?: number }; mom?: number } | null
   hfg?: { fields?: unknown[]; goods?: unknown[]; changes?: unknown[] } | null
-  taskCards?: AgentTaskCard[]
+  taskCards?:AgentTaskCard[]
   insights?: InsightCard[]
   permission?: { scope: string; allLocations: boolean; allowedLocations: string[]; amountPermission: boolean }
   taskSummary?: { total: number; urgent: number; high: number }
@@ -84,7 +84,7 @@ const CHAT_KEY = 'supply_agent_chat'
 interface StoredChat {
   userId: string
   date: string
-  messages: AgentMessage[]
+  messages:AgentMessage[]
 }
 
 function today() {
@@ -95,7 +95,7 @@ function today() {
   return `${y}-${m}-${d}`
 }
 
-function loadChat(userId: string): AgentMessage[] {
+function loadChat(userId: string):AgentMessage[] {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(CHAT_KEY) : null
     if (!raw) return []
@@ -106,7 +106,7 @@ function loadChat(userId: string): AgentMessage[] {
 }
 
 const MAX_STORED_MESSAGES = 200
-function saveChat(userId: string, messages: AgentMessage[]) {
+function saveChat(userId: string, messages:AgentMessage[]) {
   try {
     if (typeof localStorage === 'undefined' || !userId) return
     const bounded = messages.slice(-MAX_STORED_MESSAGES)
@@ -128,14 +128,14 @@ function clearChat() {
 
 interface AgentState {
   sessionId?: string
-  messages: AgentMessage[]
+  messages:AgentMessage[]
   insights: InsightCard[]
   humanState: HumanState
   thinking: boolean
   drawerOpen: boolean
   configOpen: boolean
   activeTask?: ActiveTask
-  authority?: AgentAuthority
+  authority?:AgentAuthority
   profileHint?: string
   prefill?: string
   pendingConfirmation?: PendingConfirmation | null
@@ -147,18 +147,19 @@ interface AgentState {
   openWithPrompt: (prompt: string, label?: string) => void
   askFromCard: (prompt: string, label?: string, summary?: string, reply?: string) => void
   revisePlan: (planId: string, label?: string) => void
+  resolvePlanStep: (planId: string, itemId: string, decision: 'confirm' | 'adjust', note?: string) => void
   bootstrap: (userId: string, userName: string) => void
   reset: () => void
   refreshGreeting: () => void
-  send: (text: string, label?: string, proactive?: boolean, source?: AgentSource) => void
-  runTaskCard: (card: AgentTaskCard) => void
-  retryTaskCard: (card: AgentTaskCard) => void
+  send: (text: string, label?: string, proactive?: boolean, source?:AgentSource) => void
+  runTaskCard: (card:AgentTaskCard) => void
+  retryTaskCard: (card:AgentTaskCard) => void
   runInsightCard: (card: InsightCard) => void
   confirm: (id: string, options?: ConfirmOptions) => void
-  applyResponse: (res: AgentTurnResponse) => void
+  applyResponse: (res:AgentTurnResponse) => void
 }
 
-function toMessage(res: AgentTurnResponse, from: 'me' | 'ai', text: string): AgentMessage {
+function toMessage(res:AgentTurnResponse, from: 'me' | 'ai', text: string):AgentMessage {
   return {
     id: crypto.randomUUID(), from, text,
     source: `${res.source} · 规则版本 ${res.ruleVersion}${res.synthetic ? ' · 演示数据' : ''}`,
@@ -275,13 +276,20 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     set({ drawerOpen: homeInline ? false : true, prefill: '' })
     get().send(prompt, `临时调整方案：${label || '当前方案'}`, !homeInline, homeInline ? 'home' : 'digital_human')
   },
+  resolvePlanStep: (planId, itemId, decision, note) => {
+    const command = decision === 'confirm'
+      ? `[plan-step:${planId}:${itemId}] 确认通过，请按建议继续执行并汇报结果`
+      : `[plan-step:${planId}:${itemId}] 调整并执行：${note || ''}`
+    const label = decision === 'confirm' ? '确认通过，交由智能助理继续执行' : `调整并执行：${note || '按当前建议参数'}`
+    get().send(command, label)
+  },
   bootstrap: (userId, userName) => {
     if (!userId || bootstrappedFor === userId) return
     bootstrappedFor = userId
     const generation = bootstrapGeneration
     const account = useUIStore.getState().currentUser
     const history = loadChat(userId)
-    const authority: AgentAuthority = {
+    const authority:AgentAuthority = {
       level: '最高级指挥权（执行前需人工授权）',
       scope: account?.scope || '',
       allowedLocations: account?.allowedLocations || [],
@@ -465,13 +473,13 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       .then((res) => { if (!stale()) get().applyResponse(res) })
       .catch((e) => {
         if (stale()) return
-        console.error('Agent 调用失败', e)
+        console.error('智能助理调用失败', e)
         set((state) => ({
           humanState: viaDigitalHuman ? 'error' : state.humanState,
           activeTask: viaDigitalHuman && state.activeTask ? { ...state.activeTask, status: 'error' } : state.activeTask,
         }))
         get().applyResponse({
-          sessionId: get().sessionId || crypto.randomUUID(), answer: 'Agent 服务暂不可用，请稍后重试。',
+          sessionId: get().sessionId || crypto.randomUUID(), answer: '智能助理服务暂不可用，请稍后重试。',
           toolCalls: [], plans: [], uiActions: [], humanState: 'error', source: '本地降级',
           ruleVersion: 'v2.3', assumptions: [], synthetic: true,
         })

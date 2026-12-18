@@ -11,6 +11,8 @@ import { ASSIGNABLE_ROLES } from './roleOptions'
 const ROLES = ASSIGNABLE_ROLES
 
 const SCOPE_LABEL: Record<string, string> = { own: '本人', store: '门店', city: '城市', all: '全租户' }
+const DIM_LABEL: Record<string, string> = { region: '区域', city: '城市', store: '门店', warehouse: '仓库', category: '品类' }
+const FIELD_LABEL: Record<string, string> = { purchase_cost: '采购成本', supplier_quote: '供应商报价', contract_price: '合同价', metric_definition: '指标口径', driver_phone: '司机电话' }
 
 export default function PermissionMatrix({
   points, rolePermissions, grants, locations, isAdmin, onChanged,
@@ -29,6 +31,7 @@ export default function PermissionMatrix({
   const [selectedNames, setSelectedNames] = useState<string[]>([])
   const [scopeDimensions, setScopeDimensions] = useState<ScopeDimension[]>([])
   const [fieldScope, setFieldScope] = useState<string[]>([])
+  const [categoryScopeText, setCategoryScopeText] = useState('')
   const [busy, setBusy] = useState(false)
   const initialized = useRef(false)
   useEffect(() => {
@@ -37,6 +40,7 @@ export default function PermissionMatrix({
     const bound = rolePermissions.filter((r) => r.role === role)
     setScopeDimensions(bound.flatMap((b) => b.scopeDimensions || []).filter((v, i, a) => a.indexOf(v) === i))
     setFieldScope(bound.flatMap((b) => b.fieldScope || []).filter((v, i, a) => a.indexOf(v) === i))
+    setCategoryScopeText((bound[0]?.categoryScope || []).join('、'))
   }, [rolePermissions, role])
   const [note, setNote] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
@@ -56,9 +60,10 @@ export default function PermissionMatrix({
     setSelected(new Set(bound.map((b) => b.permissionCode)))
     setScope((bound[0]?.dataScope as DataScope) || 'store')
     setSelectedNames(bound[0]?.scopeNames || [])
-    // 加载已有 ABAC 维度与敏感字段，避免保存时被清空。
+    // 加载已有 属性权限 维度与敏感字段，避免保存时被清空。
     setScopeDimensions(bound.flatMap((b) => b.scopeDimensions || []).filter((v, i, a) => a.indexOf(v) === i))
     setFieldScope(bound.flatMap((b) => b.fieldScope || []).filter((v, i, a) => a.indexOf(v) === i))
+    setCategoryScopeText((bound[0]?.categoryScope || []).join('、'))
   }
 
   const toggle = (code: string) => setSelected((prev) => {
@@ -86,6 +91,7 @@ export default function PermissionMatrix({
       const result = await saveRolePermissions({
         role, codes: [...selected], dataScope: scope, scopeNames: selectedNames,
         scopeDimensions, fieldScope,
+        categoryScope: categoryScopeText.split(/[、,，\s]+/).map((v) => v.trim()).filter(Boolean),
       })
       setNote(`已保存 ${result.length} 项权限，相关用户凭证已失效需重新登录。`)
       onChanged()
@@ -96,15 +102,22 @@ export default function PermissionMatrix({
   const doExport = () => {
     const rows: PermissionExportRow[] = ROLES.map((r) => {
       const bound = rolePermissions.filter((b) => b.role === r)
+      const categoryScope = [...new Set(bound.flatMap((b) => b.categoryScope || []))]
+      const dims = [...new Set(bound.flatMap((b) => b.scopeDimensions || []))]
+      const fields = [...new Set(bound.flatMap((b) => b.fieldScope || []))]
       return {
         角色: r,
         数据范围: SCOPE_LABEL[bound[0]?.dataScope || 'store'] || '门店',
         可见场地: (bound[0]?.scopeNames || []).join('、'),
+        品类范围: categoryScope.join('、'),
+        数据维度: dims.map((dim) => DIM_LABEL[dim] || dim).join('、'),
+        敏感字段: fields.map((field) => FIELD_LABEL[field] || field).join('、'),
         权限点: bound.map((b) => points.find((p) => p.code === b.permissionCode)?.name || b.permissionCode).join('、'),
       }
     })
     exportPermissionExcel(rows)
-    setNote('已导出角色权限矩阵 Excel 表格。')
+      .then(() => setNote('已导出角色权限矩阵 电子表格。'))
+      .catch((e) => { console.error('导出失败', e); setNote('导出失败，请重试。') })
   }
 
   const doImport = (file: File) => {
@@ -139,6 +152,10 @@ export default function PermissionMatrix({
             </label>
             <DataScopeSelector role={role} locations={locations} scope={scope}
               selectedNames={selectedNames} onScopeChange={setScope} onSelectedChange={setSelectedNames} />
+            <label>品类范围
+              <input value={categoryScopeText} onChange={(e) => setCategoryScopeText(e.target.value)}
+                placeholder="留空不限；如 常温乳品、冷冻食品" style={{ width: 170, marginLeft: 6 }} />
+            </label>
             <span className="spacer" />
             <button className="org-btn" onClick={selectAll}>全选</button>
             <button className="org-btn" onClick={clearAll}>清空</button>
@@ -179,7 +196,7 @@ export default function PermissionMatrix({
               )
             })}
           </div>
-          <div className="side-note">数据范围按角色颗粒度展示：店长为门店、城市经理为城市、其余为场地；支持 Excel 批量导入导出。权限变更会递增用户凭证版本，所有分配均写入审计记录。</div>
+          <div className="side-note">数据范围按角色颗粒度展示：店长为门店、城市经理为城市、其余为场地；支持 电子表格批量导入导出。权限变更会递增用户凭证版本，所有分配均写入审计记录。</div>
         </div>
       )}
     </SectionBlock>

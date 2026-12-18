@@ -40,6 +40,12 @@ function scopeFilter(scope: ScopeInfo, column = 's.location_id'): { sql: string;
   return { sql: ` AND ${column} IN (${scope.locationIds.map(() => '?').join(',')})`, params: scope.locationIds }
 }
 
+function categoryFilter(scope: ScopeInfo, column = 'sk.category'): { sql: string; params: string[] } {
+  if (scope.categories === null) return { sql: '', params: [] }
+  if (!scope.categories.length) return { sql: ' AND 1=0', params: [] }
+  return { sql: ` AND ${column} IN (${scope.categories.map(() => '?').join(',')})`, params: scope.categories }
+}
+
 export async function buildInsights(user: AuthUser, limit = 10): Promise<InsightCard[]> {
   const scope = await resolveScope(user)
   const cards: InsightCard[] = []
@@ -65,10 +71,11 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
   }
 
   const snapshotFilter = scopeFilter(scope)
+  const stockCategoryFilter = categoryFilter(scope)
   const lowStock = await db.query(`SELECT s.location_id,s.sku_id,s.available,sk.code AS sku,l.name AS location
     FROM snapshots s JOIN skus sk ON sk.id=s.sku_id JOIN locations l ON l.id=s.location_id
-    WHERE l.tenant_id=? AND s.available<=12${snapshotFilter.sql} ORDER BY s.available ASC LIMIT 8`,
-  [user.tenantId, ...snapshotFilter.params])
+    WHERE l.tenant_id=? AND s.available<=12${snapshotFilter.sql}${stockCategoryFilter.sql} ORDER BY s.available ASC LIMIT 8`,
+  [user.tenantId, ...snapshotFilter.params, ...stockCategoryFilter.params])
   for (const row of lowStock) {
     const available = Number(row.available || 0)
     cards.push({
@@ -88,10 +95,11 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
   }
 
   const expiryFilter = scopeFilter(scope)
+  const expiryCategoryFilter = categoryFilter(scope)
   const expiry = await db.query(`SELECT b.code AS batch,b.expiry_at,s.location_id,s.available,sk.code AS sku,l.name AS location
     FROM snapshots s JOIN batches b ON b.id=s.batch_id JOIN skus sk ON sk.id=s.sku_id JOIN locations l ON l.id=s.location_id
-    WHERE l.tenant_id=? AND b.expiry_at IS NOT NULL AND b.expiry_at<=?${expiryFilter.sql} LIMIT 8`,
-  [user.tenantId, new Date(Date.now() + 7 * 86400000).toISOString(), ...expiryFilter.params])
+    WHERE l.tenant_id=? AND b.expiry_at IS NOT NULL AND b.expiry_at<=?${expiryFilter.sql}${expiryCategoryFilter.sql} LIMIT 8`,
+  [user.tenantId, new Date(Date.now() + 7 * 86400000).toISOString(), ...expiryFilter.params, ...expiryCategoryFilter.params])
   for (const row of expiry) {
     const days = Math.max(0, Math.ceil((new Date(String(row.expiry_at)).getTime() - Date.now()) / 86400000))
     cards.push({
@@ -118,7 +126,7 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
       id: `logistics:${String(row.id)}`,
       kind: 'logistics',
       title: `运单 ${String(row.code)} 进度待跟进`,
-      signal: `${String(row.from_loc)} → ${String(row.to_loc)}，进度 ${Number(row.progress || 0)}%，ETA ${String(row.eta)}。`,
+      signal: `${String(row.from_loc)} → ${String(row.to_loc)}，进度 ${Number(row.progress || 0)}%，预计到达 ${String(row.eta).replace(/h$/i, ' 小时')}。`,
       prediction: Number(row.progress || 0) < 50 ? '存在延误风险，可能影响门店收货计划。' : '预计即将到店，建议提前准备签收复核。',
       suggestion: '建议核对物流轨迹并准备收货回单，异常节点交人工处理。',
       confidence: 0.72,
@@ -139,7 +147,7 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
         title: '当日销售波动预测',
         signal: `当日销售 ${money(finance.current.amount)}，环比 ${(finance.mom * 100).toFixed(1)}%。`,
         prediction: finance.mom < -0.05 ? '按当前趋势，明日销售可能继续下滑。' : '当前趋势稳定，建议保持现有备货节奏。',
-        suggestion: '建议复核渠道口径与重点 SKU 动销，再决定是否调整补货。',
+        suggestion: '建议复核渠道口径与重点商品动销，再决定是否调整补货。',
 
         confidence: 0.68,
         priority: finance.mom < -0.05 ? 'high' : 'low',
@@ -154,15 +162,16 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
   const currentFrom = new Date(Date.now() - 7 * 86400000).toISOString()
   const previousFrom = new Date(Date.now() - 14 * 86400000).toISOString()
   const salesFilter = scope.allLocations ? '' : (scope.locationIds.length ? ` AND f.location_id IN (${scope.locationIds.map(() => '?').join(',')})` : ' AND 1=0')
+  const salesCategoryFilter = categoryFilter(scope)
   const trends = await db.query(`SELECT sk.code AS sku,l.name AS location,l.id AS location_id,
       SUM(CASE WHEN f.occurred_at>=? THEN f.amount ELSE 0 END) AS current_amount,
       SUM(CASE WHEN f.occurred_at<? THEN f.amount ELSE 0 END) AS previous_amount,
       SUM(CASE WHEN f.occurred_at>=? THEN f.quantity ELSE 0 END) AS current_qty,
       SUM(CASE WHEN f.occurred_at<? THEN f.quantity ELSE 0 END) AS previous_qty
     FROM sales_facts f JOIN skus sk ON sk.id=f.sku_id JOIN locations l ON l.id=f.location_id
-    WHERE f.tenant_id=? AND f.occurred_at>=?${salesFilter}
+    WHERE f.tenant_id=? AND f.occurred_at>=?${salesFilter}${salesCategoryFilter.sql}
     GROUP BY f.sku_id,f.location_id ORDER BY current_amount ASC LIMIT 8`,
-  [currentFrom, currentFrom, currentFrom, currentFrom, user.tenantId, previousFrom, ...(scope.allLocations ? [] : scope.locationIds)])
+  [currentFrom, currentFrom, currentFrom, currentFrom, user.tenantId, previousFrom, ...(scope.allLocations ? [] : scope.locationIds), ...salesCategoryFilter.params])
   for (const row of trends) {
     const current = Number(row.current_amount || 0)
     const previous = Number(row.previous_amount || 0)
@@ -174,7 +183,7 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
       signal: user.amountPermission
         ? `${String(row.location)} 近 7 日 ${money(current)}，前 7 日 ${money(previous)}。`
         : `${String(row.location)} 近 7 日售出 ${Math.round(Number(row.current_qty || 0))} 件，前 7 日 ${Math.round(Number(row.previous_qty || 0))} 件。`,
-      prediction: rate < -0.1 ? '按当前趋势，未来一周该 SKU 动销可能持续走低。' : '销售走强，未来一周可能出现备货缺口。',
+      prediction: rate < -0.1 ? '按当前趋势，未来一周该商品动销可能持续走低。' : '销售走强，未来一周可能出现备货缺口。',
       suggestion: rate < -0.1 ? '建议复核陈列与促销，再决定是否调价。' : '建议核对在途库存并提前补货。',
       confidence: 0.64,
       priority: rate < -0.1 ? 'mid' : 'low',
@@ -186,18 +195,23 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
   }
 
   const coverageFilter = scopeFilter(scope, 'l.id')
+  const coverageCategorySql = scope.categories === null
+    ? ''
+    : scope.categories.length
+      ? ` AND (s.id IS NULL OR sk.category IN (${scope.categories.map(() => '?').join(',')}))`
+      : ' AND s.id IS NULL'
   const coverage = await db.query(`SELECT l.id AS location_id,l.name AS location,COUNT(s.id) AS skus,
       SUM(CASE WHEN s.available<=20 THEN 1 ELSE 0 END) AS low_count
-    FROM locations l LEFT JOIN snapshots s ON s.location_id=l.id
-    WHERE l.tenant_id=?${coverageFilter.sql} GROUP BY l.id,l.name HAVING low_count>0 OR skus<5 LIMIT 8`,
-  [user.tenantId, ...coverageFilter.params])
+    FROM locations l LEFT JOIN snapshots s ON s.location_id=l.id LEFT JOIN skus sk ON sk.id=s.sku_id
+    WHERE l.tenant_id=?${coverageFilter.sql}${coverageCategorySql} GROUP BY l.id,l.name HAVING low_count>0 OR (skus>0 AND skus<5) LIMIT 8`,
+  [user.tenantId, ...coverageFilter.params, ...(scope.categories || [])])
   for (const row of coverage) {
     cards.push({
       id: `coverage:${String(row.location_id)}`,
       kind: 'coverage',
       title: `${String(row.location)} 库存结构待优化`,
-      signal: `在架 ${Number(row.skus || 0)} 个 SKU，其中 ${Number(row.low_count || 0)} 个低于安全库存。`,
-      prediction: '结构失衡可能影响补货效率与门店履约，建议关注低库存 SKU。',
+      signal: `在架 ${Number(row.skus || 0)} 个商品，其中 ${Number(row.low_count || 0)} 个低于安全库存。`,
+      prediction: '结构失衡可能影响补货效率与门店履约，建议关注低库存商品。',
       suggestion: '建议先做只读复核，再生成调拨 / 补货草稿等待授权。',
       confidence: 0.58,
       priority: Number(row.low_count || 0) > 1 ? 'mid' : 'low',

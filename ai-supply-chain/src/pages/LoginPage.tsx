@@ -78,7 +78,7 @@ export default function LoginPage() {
   }
 
   const handleSso = (provider: string) => {
-    setSsoHint(`${provider} 企业身份登录需管理员完成 OA / OSS 对接配置后启用。当前演示环境请使用下方账号密码登录。`)
+    setSsoHint(`${provider} 企业身份登录需管理员完成 办公系统 / 对象存储 对接配置后启用。当前演示环境请使用下方账号密码登录。`)
   }
 
   return (
@@ -87,11 +87,11 @@ export default function LoginPage() {
         <span className="orb a" /><span className="orb b" />
         <div className="login-brand">
           <span className="tag">智能供应链 · 供应链与门店操作系统</span>
-          <h1>供应链的事，<br /><em>AI 先想到，</em><br />你来决定。</h1>
-          <p>商超、4S 店、餐饮连锁、洗衣店、便利店、药店、生鲜店……凡有「供应链 + 门店」的场景皆可使用。以人为核心、以场为空间、以货为对象，AI 主动巡检、提前预警、带好方案，让每一次调货都有据可依、有人负责、有迹可循。</p>
+          <h1>供应链的事，<br /><em>智能先想到，</em><br />你来决定。</h1>
+          <p>商超、汽车门店、餐饮连锁、洗衣店、便利店、药店、生鲜店……凡有「供应链 + 门店」的场景皆可使用。以人为核心、以场为空间、以货为对象，智能主动巡检、提前预警、带好方案，让每一次调货都有据可依、有人负责、有迹可循。</p>
           <div className="values">
             <div className="value"><b>看得见</b><span>人场货全景可视</span></div>
-            <div className="value"><b>问得清</b><span>AI 对话理解</span></div>
+            <div className="value"><b>问得清</b><span>智能对话理解</span></div>
             <div className="value"><b>调得动</b><span>自然语言即操作</span></div>
           </div>
         </div>
@@ -102,25 +102,25 @@ export default function LoginPage() {
           <div className="logo" />
           <h2>{tab === 'login' ? '欢迎回来' : '创建账号'}</h2>
           <div className="sub">{tab === 'login' ? '登录以继续你的供应链工作台' : '注册普通用户账号，开始使用系统'}</div>
-          <div className="tabs">
-            <button className={tab === 'login' ? 'active' : ''} onClick={() => { setTab('login'); setError(''); setSuccess('') }}>登录</button>
-            <button className={tab === 'register' ? 'active' : ''} onClick={() => { setTab('register'); setError(''); setSuccess('') }}>注册</button>
+          <div className="tabs" role="tablist" aria-label="登录或注册">
+            <button type="button" role="tab" aria-selected={tab === 'login'} className={tab === 'login' ? 'active' : ''} onClick={() => { setTab('login'); setError(''); setSuccess('') }}>登录</button>
+            <button type="button" role="tab" aria-selected={tab === 'register'} className={tab === 'register' ? 'active' : ''} onClick={() => { setTab('register'); setError(''); setSuccess('') }}>注册</button>
           </div>
 
           {tab === 'login' ? (
             <div>
-              <div className="field"><label>账号</label><input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="请输入登录账号" onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && doLogin()} /></div>
-              <div className="field"><label>密码</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="请输入密码" onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && doLogin()} /></div>
-              <button className="btn" onClick={doLogin} disabled={loading}>{loading ? '登录中…' : '登录'}</button>
-              {error && <p className="form-msg error">{error}</p>}
-              {success && <p className="form-msg success">{success}</p>}
+              <div className="field"><label htmlFor="login-username">账号</label><input id="login-username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="请输入登录账号" onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && doLogin()} /></div>
+              <div className="field"><label htmlFor="login-password">密码</label><input id="login-password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="请输入密码" onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && doLogin()} /></div>
+              <button type="button" className="btn" onClick={doLogin} disabled={loading} aria-busy={loading}>{loading ? '登录中…' : '登录'}</button>
+              {error && <p className="form-msg error" role="alert">{error}</p>}
+              {success && <p className="form-msg success" role="status">{success}</p>}
 
               {showDemoAccounts && (
                 <>
                   <div className="divider">演示账号（点击自动填充）</div>
                   <div className="demo-accounts">
                     {demoAccounts.map((a) => (
-                      <button key={a.username} className="demo-account" onClick={() => fillDemo(a.username, a.password)}>
+                      <button type="button" key={a.username} className="demo-account" onClick={() => fillDemo(a.username, a.password)}>
                         <span className="da-label">{a.label}</span>
                         <code>{a.username} / {a.password}</code>
                         <small>{a.desc}</small>
@@ -130,29 +130,29 @@ export default function LoginPage() {
                 </>
               )}
 
-              <div className="divider">企业身份登录（OA / OSS）</div>
+              <div className="divider">企业身份登录（办公系统 / 对象存储）</div>
               <div className="sso-grid">
                 {oaProviders.map((p) => (
-                  <button key={p.key} className="sso-btn" onClick={() => handleSso(p.label)}>
+                  <button type="button" key={p.key} className="sso-btn" onClick={() => handleSso(p.label)}>
                     <span className="sso-mark">{p.mark}</span>{p.label}
                   </button>
                 ))}
-                <button className="sso-btn oss" onClick={() => handleSso('OSS 统一身份认证')}>
-                  <span className="sso-mark">OSS</span>统一身份认证
+                <button type="button" className="sso-btn oss" onClick={() => handleSso('统一身份认证')}>
+                  <span className="sso-mark">统</span>统一身份认证
                 </button>
               </div>
-              <p className="sso-note">支持飞书 / 企业微信 / 钉钉等 OA 单点登录，以及企业 OSS（OAuth2 / OIDC / SAML）统一身份认证，登录后自动同步组织架构与权限。</p>
-              {ssoHint && <p className="form-msg hint">{ssoHint}</p>}
+              <p className="sso-note">支持飞书 / 企业微信 / 钉钉等 办公系统单点登录，以及企业对象存储（标准授权 / 单点登录）统一身份认证，登录后自动同步组织架构与权限。</p>
+              {ssoHint && <p className="form-msg hint" role="status">{ssoHint}</p>}
             </div>
           ) : (
             <div>
-              <div className="field"><label>登录账号</label><input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="字母/数字/下划线，至少 3 位" /></div>
-              <div className="field"><label>姓名</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="请输入真实姓名" /></div>
-              <div className="field"><label>密码</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="至少 8 位" /></div>
-              <div className="field"><label>确认密码</label><input type="password" value={confirmPwd} onChange={(e) => setConfirmPwd(e.target.value)} placeholder="再次输入密码" /></div>
-              <div className="field"><label>邀请码（如管理员已启用）</label><input value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} placeholder="选填，由管理员提供" /></div>
-              <button className="btn" onClick={doRegister} disabled={loading}>{loading ? '创建中…' : '创建账号'}</button>
-              {error && <p className="form-msg error">{error}</p>}
+              <div className="field"><label htmlFor="reg-username">登录账号</label><input id="reg-username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="字母/数字/下划线，至少 3 位" /></div>
+              <div className="field"><label htmlFor="reg-name">姓名</label><input id="reg-name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="请输入真实姓名" /></div>
+              <div className="field"><label htmlFor="reg-password">密码</label><input id="reg-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="至少 8 位" /></div>
+              <div className="field"><label htmlFor="reg-confirm">确认密码</label><input id="reg-confirm" type="password" autoComplete="new-password" value={confirmPwd} onChange={(e) => setConfirmPwd(e.target.value)} placeholder="再次输入密码" /></div>
+              <div className="field"><label htmlFor="reg-invite">邀请码（如管理员已启用）</label><input id="reg-invite" value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} placeholder="选填，由管理员提供" /></div>
+              <button type="button" className="btn" onClick={doRegister} disabled={loading} aria-busy={loading}>{loading ? '创建中…' : '创建账号'}</button>
+              {error && <p className="form-msg error" role="alert">{error}</p>}
               <p className="note">注册账号默认为普通用户角色，仅可访问本店数据范围。管理员账号由系统预置。</p>
             </div>
           )}

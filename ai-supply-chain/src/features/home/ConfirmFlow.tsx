@@ -19,13 +19,13 @@ export default function ConfirmFlow({ issue, confirmed, onConfirm, onReject }: P
         <div className="ava ai">✦</div>
         <div style={{ flex: 1 }}>
           <div className="bubble" style={{ maxWidth: '100%' }}>
-            <b>🔊 AI 主动发现并播报</b> · {issue.time}<br />
+            <b>🔊 智能主动发现并播报</b> · {issue.time}<br />
             {issue.diag}
             <span className="src">自动巡检发现 · 场景双十一 L4 · <b>置信度 {Math.round((issue.confidence || 0) <= 1 ? (issue.confidence || 0) * 100 : (issue.confidence || 0))}%</b></span>
           </div>
 
           <div className="diag-card">
-            <h5>⚠ AI 已完成的诊断</h5>
+            <h5>⚠ 智能已完成的诊断</h5>
             <div className="diag-metrics">
               {(issue.metrics || []).map((m) => <div key={m[0]}><span>{m[0]}</span><b>{m[1]}</b></div>)}
             </div>
@@ -55,7 +55,7 @@ export default function ConfirmFlow({ issue, confirmed, onConfirm, onReject }: P
 
           {confirmed ? (
             <div className="exec-status">
-              <div className="eh">✅ 有权者已确认 · AI 正在执行</div>
+              <div className="eh">✅ 有权者已确认 · 智能助理正在执行</div>
               <div className="es">
                 {issue.execText}
                 <div className="bar"><i style={{ width: '62%' }} /></div>
@@ -63,7 +63,7 @@ export default function ConfirmFlow({ issue, confirmed, onConfirm, onReject }: P
             </div>
           ) : (
             <div className="confirm-flow">
-              <h5>👥 AI 已带着答案找到这些强相关人员 · 请有权者确认</h5>
+              <h5>👥 智能助理已带着答案找到这些强相关人员 · 请有权者确认</h5>
               <div className="people-row">
                 {(issue.people || []).map((p) => (
                   <div key={p[0]} className="person">
@@ -75,8 +75,8 @@ export default function ConfirmFlow({ issue, confirmed, onConfirm, onReject }: P
               </div>
               <div className="bubble" style={{ maxWidth: '100%', fontSize: 11.5, color: 'var(--text2)' }}>
                 {issue.sols.length > 0
-                  ? `我已备好 ${issue.sols.length} 个方案，当前选中「${issue.sols[picked]?.[1] ?? '—'}」。你只需确认或改选，我不会自动执行、不会写回 WMS / ERP。`
-                  : 'AI 正在基于确定性计算服务生成方案，请稍候…'}
+                  ? `我已备好 ${issue.sols.length} 个方案，当前选中「${issue.sols[picked]?.[1] ?? '—'}」。你只需确认或改选，我不会自动执行、不会写回 仓储系统 / 企业资源系统。`
+                  : '智能助理正在基于确定性计算服务生成方案，请稍候…'}
               </div>
               <div className="confirm-btns">
                 <button className="yes" disabled={issue.sols.length === 0} onClick={() => onConfirm(issue.id, picked)}>以有权者身份确认方案</button>

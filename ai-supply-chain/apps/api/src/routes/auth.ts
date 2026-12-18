@@ -35,6 +35,7 @@ authRouter.post('/login', rateLimit('login', config.rateLimit.loginMax, 15 * 60_
     id: user.id, tenantId: user.tenantId, name: user.name, role: user.role, scope: user.scope,
     amountPermission: user.amountPermission, tokenVersion: user.tokenVersion,
     permissionCodes: user.permissionCodes, permissionsConfigured: user.permissionsConfigured,
+    fieldScope: user.fieldScope, categoryScope: user.categoryScope,
   }
   const scope = await resolveScope(authUser)
   ok(res, {

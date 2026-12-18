@@ -1,7 +1,11 @@
 import { useState } from 'react'
-import { MapPin, Store, Users, Package, BarChart3, Layers, Eye, EyeOff, Plus, Trash2, ChevronUp, ChevronDown, ShieldCheck, Sparkles, SlidersHorizontal } from 'lucide-react'
+import {
+  MapPin, Store, Users, Package, BarChart3, Layers, Eye, EyeOff, Plus, Trash2,
+  ChevronUp, ChevronDown, ChevronRight, ShieldCheck, Sparkles, SlidersHorizontal, BadgeDollarSign, Check, Minus, Lock,
+} from 'lucide-react'
 import type { PermissionPoint, RoleConfig, PermissionAction, DataScope, ScopeDimension } from '../../api/organization'
 import { saveRoleConfig, deleteRoleConfig, reorderRoleConfigs, savePermissionPoint, deletePermissionPoint, reorderPermissionPoints } from '../../api/organization'
+import { useDialogA11y } from '../../hooks/useDialogA11y'
 
 interface Props {
   roles: RoleConfig[]
@@ -16,9 +20,11 @@ const ACTIONS: Array<{ key: PermissionAction; label: string }> = [
   { key: 'read', label: '查看' }, { key: 'write', label: '管理' },
   { key: 'approve', label: '审批' }, { key: 'export', label: '导出' },
 ]
-const MODULES = [
-  { key: '地区', icon: MapPin }, { key: '门店', icon: Store }, { key: '人员', icon: Users },
-  { key: '货品', icon: Package }, { key: '指标', icon: BarChart3 },
+const MODULES: Array<{ key: string; code: string; label?: string; icon: typeof MapPin }> = [
+  { key: '地区', code: 'region', icon: MapPin }, { key: '门店', code: 'store', icon: Store },
+  { key: '人员', code: 'people', icon: Users }, { key: '货品', code: 'goods', icon: Package },
+  { key: '指标', code: 'metric', icon: BarChart3 },
+  { key: '财务', code: 'finance', label: '财务指标', icon: BadgeDollarSign },
 ]
 const DIM_OPTIONS: Array<{ key: ScopeDimension; label: string }> = [
   { key: 'region', label: '区域' }, { key: 'city', label: '城市' }, { key: 'store', label: '门店' },
@@ -32,6 +38,12 @@ const FIELD_OPTIONS = [
 export default function ConfigBands({ roles, points, isAdmin, focus, onChanged, onNotice }: Props) {
   const [editingRole, setEditingRole] = useState('')
   const [editingPoint, setEditingPoint] = useState<PermissionPoint | Partial<PermissionPoint> | null>(null)
+  const [openModules, setOpenModules] = useState<Set<string>>(() => new Set())
+  const toggleModule = (key: string) => setOpenModules((prev) => {
+    const next = new Set(prev)
+    if (next.has(key)) next.delete(key); else next.add(key)
+    return next
+  })
 
   const move = (kind: 'role' | 'point', index: number, delta: number) => {
     const list = kind === 'role' ? roles : points
@@ -69,10 +81,10 @@ export default function ConfigBands({ roles, points, isAdmin, focus, onChanged, 
             <span key={role.id} className={`band-chip ${role.hidden ? 'muted' : ''} ${focus?.roles.includes(role.role) ? 'focus-on' : ''}`}>
               <b>{role.role}</b>
               {isAdmin && <>
-                <button title={role.hidden ? '显示' : '隐藏'} onClick={() => toggleHide('role', role)}>{role.hidden ? <EyeOff size={12} /> : <Eye size={12} />}</button>
-                <button title="上移" disabled={index === 0} onClick={() => move('role', index, -1)}><ChevronUp size={12} /></button>
-                <button title="下移" disabled={index === roles.length - 1} onClick={() => move('role', index, 1)}><ChevronDown size={12} /></button>
-                <button title="删除" onClick={() => removeRole(role)}><Trash2 size={12} /></button>
+                <button title={role.hidden ? '显示' : '隐藏'} aria-label={role.hidden ? `显示角色${role.role}` : `隐藏角色${role.role}`} onClick={() => toggleHide('role', role)}>{role.hidden ? <EyeOff size={12} /> : <Eye size={12} />}</button>
+                <button title="上移" aria-label={`上移角色${role.role}`} disabled={index === 0} onClick={() => move('role', index, -1)}><ChevronUp size={12} /></button>
+                <button title="下移" aria-label={`下移角色${role.role}`} disabled={index === roles.length - 1} onClick={() => move('role', index, 1)}><ChevronDown size={12} /></button>
+                <button title="删除" aria-label={`删除角色${role.role}`} onClick={() => removeRole(role)}><Trash2 size={12} /></button>
               </>}
             </span>
           ))}
@@ -80,41 +92,91 @@ export default function ConfigBands({ roles, points, isAdmin, focus, onChanged, 
         </div>
       </div>
 
-      <div className="band-row functional">
-        <div className="band-label"><Sparkles size={16} /><span>权限</span><small>{points.length} 项 · 5 对象 × 4 动作</small></div>
-        <div className="perm-matrix">
-          <div className="pm-head">
-            <span className="pm-corner">对象 / 动作</span>
-            {ACTIONS.map((a) => <span key={a.key} className={`pm-h pm-${a.key}`}>{a.label}</span>)}
+      <div className="band-row ban-row-perm perm-card">
+        <div className="band-label"><Sparkles size={16} /><span>权限</span></div>
+        <div className="perm-panel">
+          <div className="perm-modules" role="list" aria-label="功能权限列表">
+            {MODULES.map((m) => {
+              const Icon = m.icon
+              const open = openModules.has(m.key)
+              const modulePoints = points.filter((p) => p.module === m.key)
+              const grantedCount = ACTIONS.filter((a) => {
+                const point = modulePoints.find((p) => p.action === a.key)
+                return Boolean(point && !point.hidden)
+              }).length
+              const sensitive = modulePoints.some((p) => p.sensitive && !p.hidden)
+              return (
+                <div key={m.key} className={`perm-module ${open ? 'open' : ''}`} role="listitem">
+                  <button
+                    type="button"
+                    className="perm-module-head"
+                    aria-expanded={open}
+                    aria-controls={`perm-module-${m.code}`}
+                    onClick={() => toggleModule(m.key)}
+                  >
+                    <span className="perm-module-icon"><Icon size={14} aria-hidden="true" /></span>
+                    <b>{m.label || m.key}</b>
+                    <span className="perm-module-count">已授权 {grantedCount}/{ACTIONS.length}</span>
+                    {sensitive && <span className="perm-module-sensitive"><Lock size={10} aria-hidden="true" />含敏感权限</span>}
+                    <span className="spacer" />
+                    <ChevronRight size={14} className={`perm-chevron ${open ? 'rot' : ''}`} aria-hidden="true" />
+                  </button>
+                  {open && (
+                    <div className="perm-module-actions" id={`perm-module-${m.code}`} role="group" aria-label={`${m.label || m.key}动作权限`}>
+                      {ACTIONS.map((a) => {
+                        const point = points.find((p) => p.module === m.key && p.action === a.key)
+                        const on = Boolean(point && !point.hidden)
+                        const dims = point?.scopeDimensions?.map((d) => DIM_OPTIONS.find((o) => o.key === d)?.label).filter(Boolean) || []
+                        const title = point
+                          ? `${point.name} · ${on ? '已授权' : '未授权'}${dims.length ? ` · 数据维度：${dims.join('/')}` : ''}${point.fieldScope?.length ? ` · 敏感字段 ${point.fieldScope.length} 项` : ''}${isAdmin ? '（点击配置）' : ''}`
+                          : `未配置「${a.label}${m.key}」${isAdmin ? '，点击新增' : ''}`
+                        return (
+                          <button
+                            key={a.key}
+                            type="button"
+                            aria-label={title}
+                            aria-pressed={on}
+                            className={`perm-action ${a.key} ${on ? 'on' : 'off'} ${focus?.codes.includes(point?.code || '') ? 'focus-on' : ''} ${point?.sensitive ? 'sensitive' : ''}`}
+                            title={title}
+                            disabled={!isAdmin}
+                            onClick={() => setEditingPoint(point || { module: m.key, action: a.key, name: `${a.label}${m.key}`, code: `${m.code}.${a.key}` })}
+                          >
+                            <span className="perm-action-mark">{on ? <Check size={12} aria-hidden="true" /> : isAdmin ? <Plus size={11} aria-hidden="true" /> : <Minus size={11} aria-hidden="true" />}</span>
+                            <span className="perm-action-label">{a.label}</span>
+                            <span className="perm-action-state">{on ? '已授权' : '未授权'}</span>
+                            {point?.sensitive && <Lock size={9} className="perm-action-lock" aria-hidden="true" />}
+                            {dims.length > 0 && <span className="perm-action-dims">{dims.join(' · ')}</span>}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+            {extraPoints.length > 0 && (
+              <div className="perm-module perm-module-extra" role="listitem">
+                <div className="perm-module-head static">
+                  <span className="perm-module-icon"><Layers size={14} aria-hidden="true" /></span>
+                  <b>其他权限</b>
+                  <span className="perm-module-count">共 {extraPoints.length} 项</span>
+                </div>
+                <div className="perm-module-actions compact">
+                  {extraPoints.map((p) => (
+                    <button key={p.id} type="button" className={`band-chip point ${p.hidden ? 'muted' : ''} ${focus?.codes.includes(p.code) ? 'focus-on' : ''}`}
+                      onClick={() => isAdmin && setEditingPoint(p)}><b>{p.name}</b>{isAdmin && <SlidersHorizontal size={11} />}</button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
-          {MODULES.map((m) => {
-            const Icon = m.icon
-            return <div className="pm-row" key={m.key}>
-              <span className="pm-row-label"><Icon size={13} />{m.key}</span>
-              {ACTIONS.map((a) => {
-                const point = points.find((p) => p.module === m.key && p.action === a.key)
-                const on = Boolean(point && !point.hidden)
-                return <button key={a.key}
-                  className={`pm-cell pm-${a.key} ${on ? 'on' : 'off'} ${focus?.codes.includes(point?.code || '') ? 'focus-on' : ''} ${point?.sensitive ? 'sensitive' : ''}`}
-                  title={point ? `${point.name}${point.fieldScope?.length ? ' · 含敏感字段' : ''}` : `未配置「${a.label}${m.key}」，点击新增`}
-                  onClick={() => isAdmin && setEditingPoint(point || { module: m.key, action: a.key, name: `${a.label}${m.key}`, code: `${MODULES.indexOf(m) + 1}.${a.key}` })}>
-                  <span className="pm-cell-label">{a.label}</span>
-                  {!!point?.scopeDimensions?.length && <span className="pm-dims">{point.scopeDimensions.map((d) => DIM_OPTIONS.find((o) => o.key === d)?.label).join('/')}</span>}
-                  {point?.sensitive && <span className="pm-sens">敏</span>}
-                  {isAdmin && <SlidersHorizontal size={10} className="pm-gear" />}
-                </button>
-              })}
-            </div>
-          })}
-          {extraPoints.length > 0 && <div className="pm-row extra">
-            <span className="pm-row-label"><Layers size={13} />其他</span>
-            <div className="pm-extra-cells">
-              {extraPoints.map((p) => <button key={p.id} className={`band-chip point ${p.hidden ? 'muted' : ''} ${focus?.codes.includes(p.code) ? 'focus-on' : ''}`}
-                onClick={() => isAdmin && setEditingPoint(p)}><b>{p.name}</b>{isAdmin && <SlidersHorizontal size={11} />}</button>)}
-            </div>
-          </div>}
+          <div className="perm-legend">
+            <span><Check size={11} aria-hidden="true" /> 已授权</span>
+            <span><Lock size={11} aria-hidden="true" /> 敏感权限（需敏感字段授权）</span>
+            <span className="perm-legend-tip">点击模块展开动作权限，再点击动作配置数据范围 / 属性权限 维度 / 敏感字段；角色权限可在下方「批量导入导出 → 角色权限矩阵」批量调整</span>
+            {isAdmin && <button className="band-add pm-add" onClick={() => setEditingPoint({ module: '财务', action: 'read', name: '查看财务指标', code: 'finance.view' })}><Plus size={13} />新增权限</button>}
+          </div>
         </div>
-        {isAdmin && <button className="band-add pm-add" onClick={() => setEditingPoint({ module: '地区', action: 'read', name: '查看地区', code: '' })}><Plus size={13} />新增权限</button>}
       </div>
 
       {editingRole && <RoleEditor onClose={() => setEditingRole('')} onSaved={() => { setEditingRole(''); onChanged() }} onNotice={onNotice} />}
@@ -132,9 +194,10 @@ export default function ConfigBands({ roles, points, isAdmin, focus, onChanged, 
 function RoleEditor({ onClose, onSaved, onNotice }: { onClose: () => void; onSaved: () => void; onNotice: (m: string, k?: 'error') => void }) {
   const [role, setRole] = useState('')
   const [description, setDescription] = useState('')
+  const dialogRef = useDialogA11y(true, onClose)
   return (
     <div className="org-modal-mask" onClick={onClose}>
-      <div className="org-modal glass" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} className="org-modal glass" role="dialog" aria-modal="true" aria-label="新增角色" onClick={(e) => e.stopPropagation()}>
         <h3>新增角色</h3>
         <label>角色名称<input value={role} onChange={(e) => setRole(e.target.value)} placeholder="例如：门店运营专员" /></label>
         <label>说明<input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="该角色的职责描述" /></label>
@@ -174,14 +237,18 @@ function PointEditor({ point, isPreset, points, onMove, onHide, onDelete, onClos
     const arr = f[key] as string[]
     return { ...f, [key]: arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value] } as typeof f
   })
+  const dialogRef = useDialogA11y(true, onClose)
   return (
     <div className="org-modal-mask" onClick={onClose}>
-      <div className="org-modal glass" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} className="org-modal glass" role="dialog" aria-modal="true" aria-label={isPreset ? '权限高级设置' : '新增权限'} onClick={(e) => e.stopPropagation()}>
         <h3>{isPreset ? '权限高级设置' : '新增权限'}</h3>
         <label>权限名称<input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="例如：查看毛利" /></label>
-        <label>权限标识<input value={form.code} onChange={(e) => set('code', e.target.value)} placeholder="例如：finance.margin" disabled={isPreset} /></label>
+        <label>权限标识<input value={form.code} onChange={(e) => set('code', e.target.value)} placeholder="例如：finance.view" disabled={isPreset} /></label>
         <div className="org-form-grid">
-          <label>所属模块<input value={form.module} onChange={(e) => set('module', e.target.value)} placeholder="例如：财务分析" /></label>
+          <label>所属模块
+            <input list="perm-module-options" value={form.module} onChange={(e) => set('module', e.target.value)} placeholder="例如：财务" />
+            <datalist id="perm-module-options">{MODULES.map((m) => <option key={m.key} value={m.key} />)}</datalist>
+          </label>
           <label>动作<select value={form.action} onChange={(e) => set('action', e.target.value)}>
             {ACTIONS.map((a) => <option key={a.key} value={a.key}>{a.label}</option>)}
           </select></label>
@@ -190,23 +257,24 @@ function PointEditor({ point, isPreset, points, onMove, onHide, onDelete, onClos
           </select></label>
         </div>
         <div className="org-adv-section">
-          <span className="org-adv-label">数据维度（ABAC）</span>
+          <span className="org-adv-label">数据维度（属性权限）</span>
           <div className="org-adv-options">
-            {DIM_OPTIONS.map((o) => <button key={o.key} className={`org-adv-chip ${form.scopeDimensions.includes(o.key) ? 'on' : ''}`} onClick={() => toggleIn('scopeDimensions', o.key)}>{o.label}</button>)}
+            {DIM_OPTIONS.map((o) => <button type="button" key={o.key} className={`org-adv-chip ${form.scopeDimensions.includes(o.key) ? 'on' : ''}`} onClick={() => toggleIn('scopeDimensions', o.key)}>{o.label}</button>)}
           </div>
         </div>
         <div className="org-adv-section">
           <span className="org-adv-label">敏感字段授权</span>
           <div className="org-adv-options">
-            {FIELD_OPTIONS.map((o) => <button key={o.key} className={`org-adv-chip ${form.fieldScope.includes(o.key) ? 'on' : ''}`} onClick={() => toggleIn('fieldScope', o.key)}>{o.label}</button>)}
+            {FIELD_OPTIONS.map((o) => <button type="button" key={o.key} className={`org-adv-chip ${form.fieldScope.includes(o.key) ? 'on' : ''}`} onClick={() => toggleIn('fieldScope', o.key)}>{o.label}</button>)}
           </div>
         </div>
+        <label className="org-check-line"><input type="checkbox" checked={form.sensitive} onChange={(e) => set('sensitive', e.target.checked)} /> 标记为敏感权限（涉及财务/成本/口径等字段）</label>
         <div className="org-modal-actions">
           {isPreset && <div className="org-modal-tools">
-            <button title="隐藏/显示" onClick={onHide}>{point.hidden ? <EyeOff size={13} /> : <Eye size={13} />}</button>
-            <button title="上移" disabled={index <= 0} onClick={() => onMove(index, -1)}><ChevronUp size={13} /></button>
-            <button title="下移" disabled={index < 0 || index >= points.length - 1} onClick={() => onMove(index, 1)}><ChevronDown size={13} /></button>
-            <button title="删除" onClick={onDelete}><Trash2 size={13} /></button>
+            <button title="隐藏/显示" aria-label="隐藏或显示权限" onClick={onHide}>{point.hidden ? <EyeOff size={13} /> : <Eye size={13} />}</button>
+            <button title="上移" aria-label="上移权限" disabled={index <= 0} onClick={() => onMove(index, -1)}><ChevronUp size={13} /></button>
+            <button title="下移" aria-label="下移权限" disabled={index < 0 || index >= points.length - 1} onClick={() => onMove(index, 1)}><ChevronDown size={13} /></button>
+            <button title="删除" aria-label="删除权限" onClick={onDelete}><Trash2 size={13} /></button>
           </div>}
           <button className="org-btn" onClick={onClose}>取消</button>
           <button className="org-btn primary" onClick={() => {

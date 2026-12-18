@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { ScreenId } from '../types'
 import { clearToken, getCurrentUser, getToken, logoutRequest } from '../api/client'
 import { useAgentStore } from './agent'
+import { queryClient } from '../api/queryClient'
 
 type Theme = 'light' | 'dark'
 type Palette = 'classic' | 'soft' | 'contrast' | 'accessible'
@@ -81,6 +82,7 @@ export const useUIStore = create<UIState>((set, get) => ({
   hydrated: false,
   restoring: false,
   login: (user) => {
+    queryClient.clear()
     if (get().currentUser?.id !== user.id) useAgentStore.getState().reset()
     const cached = safeGet(SCREEN_KEY)
     const screen: ScreenId = isScreen(cached) ? cached : 'home'
@@ -95,6 +97,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     clearToken()
     safeRemove(USER_KEY)
     safeRemove(SCREEN_KEY)
+    queryClient.clear()
     useAgentStore.getState().reset()
     set({ currentUser: null, screen: 'login', hydrated: true })
   },

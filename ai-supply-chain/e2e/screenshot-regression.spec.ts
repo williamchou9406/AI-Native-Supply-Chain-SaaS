@@ -28,9 +28,38 @@ for (const s of screens) {
     await page.getByRole('button', { name: s.label, exact: true }).first().click()
     await expect(page.locator('.stage')).toBeVisible()
     await expect(page.locator('.topbar')).toBeVisible()
+    await expect(page.locator('.page-loading, .page-state')).toHaveCount(0, { timeout: 30000 })
     await page.screenshot({ path: `e2e/screenshots/${s.id}.png`, fullPage: true })
   })
 }
+
+const extraScreens = [
+  { id: 'expiry', label: '效期' },
+  { id: 'insights', label: '经营洞察' },
+  { id: 'ops', label: 'Agent 运维' },
+]
+
+for (const s of extraScreens) {
+  test(`${s.label} 页面渲染与截图`, async ({ page }) => {
+    await login(page)
+    await expect(page.locator('.topbar')).toBeVisible()
+    await page.evaluate((screenId) => window.localStorage.setItem('supply_screen', screenId), s.id)
+    await page.reload()
+    await expect(page.locator('.stage')).toBeVisible()
+    await expect(page.locator('.topbar')).toBeVisible()
+    await expect(page.locator('.page-loading, .page-state')).toHaveCount(0, { timeout: 30000 })
+    await page.screenshot({ path: `e2e/screenshots/${s.id}.png`, fullPage: true })
+  })
+}
+
+test('移动端 375：顶栏菜单可展开、首页截图', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await login(page)
+  await expect(page.locator('.nav-toggle')).toBeVisible()
+  await page.locator('.nav-toggle').click()
+  await expect(page.locator('#primary-nav')).toHaveClass(/open/)
+  await page.screenshot({ path: 'e2e/screenshots/home-mobile.png', fullPage: true })
+})
 
 test('主题与调色板切换', async ({ page }) => {
   await login(page)

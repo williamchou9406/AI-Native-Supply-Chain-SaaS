@@ -4,7 +4,7 @@ import { ok, fail } from '../http'
 import { authMiddleware, requireRole } from '../middleware/auth'
 import { db } from '../db'
 import { audit } from '../modules/audit/auditService'
-import { OA_GUIDES, nextConnectorStatus } from '../modules/permission/oaAdapter'
+import { OA_GUIDES, OA_PROVIDER_ORDER, nextConnectorStatus } from '../modules/permission/oaAdapter'
 import {
   ensurePermissionPoints, listRolePermissions, setRolePermissions,
   listScenarioGrants, createScenarioGrant, setScenarioGrantEnabled,
@@ -40,15 +40,15 @@ function toConnector(row: ConnectorRow): OaConnector {
 /** 连接器列表：首次为四个 provider 建行，状态默认 disconnected。 */
 async function ensureConnectors(tenantId: string): Promise<OaConnector[]> {
   const now = new Date().toISOString()
-  for (const provider of ['feishu', 'dingtalk', 'wecom', 'oss'] as OaProvider[]) {
+  for (const provider of OA_PROVIDER_ORDER) {
     await db.execute(
       `INSERT INTO oa_connectors(id,tenant_id,provider,status,credentials_ref,callback_path,updated_at)
        VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,provider) DO NOTHING`,
       [crypto.randomUUID(), tenantId, provider, 'disconnected', '', OA_GUIDES[provider].callback, now],
     )
   }
-  const rows = await db.query<ConnectorRow>('SELECT * FROM oa_connectors WHERE tenant_id=? ORDER BY provider', [tenantId])
-  return rows.map(toConnector)
+  const rows = await db.query<ConnectorRow>('SELECT * FROM oa_connectors WHERE tenant_id=?', [tenantId])
+  return rows.map(toConnector).sort((a, b) => OA_PROVIDER_ORDER.indexOf(a.provider) - OA_PROVIDER_ORDER.indexOf(b.provider))
 }
 
 organizationRouter.get('/overview', MANAGER, async (req, res) => {
@@ -166,6 +166,7 @@ const rolePermSchema = z.object({
   scopeNames: z.array(z.string()).max(200).default([]),
   scopeDimensions: z.array(z.enum(['region', 'city', 'store', 'warehouse', 'category'])).max(5).default([]),
   fieldScope: z.array(z.string()).max(20).default([]),
+  categoryScope: z.array(z.string()).max(50).default([]),
 })
 
 organizationRouter.put('/permissions/role', requireRole('系统管理员'), async (req, res) => {
@@ -173,7 +174,7 @@ organizationRouter.put('/permissions/role', requireRole('系统管理员'), asyn
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
   ok(res, await setRolePermissions(req.user!, parsed.data.role, parsed.data.codes,
     parsed.data.dataScope as DataScope, parsed.data.scopeNames,
-    parsed.data.scopeDimensions, parsed.data.fieldScope))
+    parsed.data.scopeDimensions, parsed.data.fieldScope, parsed.data.categoryScope))
 })
 
 const grantSchema = z.object({

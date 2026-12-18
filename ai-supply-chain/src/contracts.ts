@@ -1,10 +1,10 @@
 /**
  * 前后端共享数据契约（第一阶段：前端工程化占位）
  * 对齐 PRD：领域模型厂商无关；所有演示数据 synthetic=true。
- * 后续阶段的 API 将按此契约实现，第一批数据源为表单/Excel 导入。
+ * 后续阶段的 API 将按此契约实现，第一批数据源为表单/电子表格导入。
  */
 
-import type { AgentTaskCard, PlanView } from './types'
+import type {AgentTaskCard, PlanView } from './types'
 
 export interface ApiEnvelope<T> {
   code: number
@@ -84,7 +84,7 @@ export interface ShipmentRecord {
   synthetic: boolean
 }
 
-/** 第一批数据入口：人工表单 / Excel 导入批次 */
+/** 第一批数据入口：人工表单 / 电子表格导入批次 */
 export interface ImportBatch {
   batchId: string
   sourceType: 'manual_form' | 'excel'
@@ -94,6 +94,39 @@ export interface ImportBatch {
   rejected: number
   mappingVersion: string
   errors: { row: number; field: string; reason: string }[]
+  templateType?: string
+  templateLabel?: string
+  operatorId?: string
+  operatorName?: string
+  fileName?: string
+  fileHash?: string
+  status?: 'accepted' | 'rejected' | string
+  notice?: string
+}
+
+export interface IngestBatchDetail {
+  batch: ImportBatch
+  rows: { id: string; rowNo: number; raw: Record<string, unknown>; normalized: Record<string, unknown>; status: string; errors: { row: number; field: string; reason: string }[] }[]
+  files: { id: string; file_name: string; mime: string; size: number; sha256: string; created_at: string }[]
+}
+
+export interface ReceiptExceptionRecord {
+  id: string
+  receiptId: string
+  receiptNo: string
+  locationId: string
+  locationName: string
+  skuId: string
+  skuCode: string
+  skuName: string
+  diffType: string
+  expectedQty: number
+  receivedQty: number
+  status: string
+  resolvedBy: string
+  resolvedAt: string
+  note: string
+  createdAt: string
 }
 
 export interface AuditRecord {
@@ -131,6 +164,6 @@ export interface AgentTurnResponse {
   ruleVersion: string
   assumptions: string[]
   reasoning?: string[]
-  taskCards?: AgentTaskCard[]
+  taskCards?:AgentTaskCard[]
   synthetic: boolean
 }

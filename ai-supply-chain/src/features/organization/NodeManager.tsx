@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { X, Trash2 } from 'lucide-react'
 import type { OrgTreeNode, OrgNodeKind } from '../../api/organization'
 import { saveOrgNode, deleteOrgNode } from '../../api/organization'
+import { useDialogA11y } from '../../hooks/useDialogA11y'
 
 interface Props {
   nodes: OrgTreeNode[]
@@ -23,6 +24,7 @@ export default function NodeManager({ nodes, target, parentId, onClose, onChange
   const [kind, setKind] = useState<OrgNodeKind>(existing?.kind || 'department')
   const [parent, setParent] = useState(existing?.parentId || parentId || '')
   const [order, setOrder] = useState(existing?.order ?? nodes.length)
+  const dialogRef = useDialogA11y(true, onClose)
 
   const remove = () => {
     if (!existing) return
@@ -32,8 +34,8 @@ export default function NodeManager({ nodes, target, parentId, onClose, onChange
 
   return (
     <div className="org-modal-mask" onClick={onClose}>
-      <div className="org-modal glass" onClick={(e) => e.stopPropagation()}>
-        <div className="org-modal-head"><h3>{existing ? `编辑部门 · ${existing.name}` : '新增部门'}</h3><button className="icon-btn" onClick={onClose}><X size={18} /></button></div>
+      <div ref={dialogRef} className="org-modal glass" role="dialog" aria-modal="true" aria-label={existing ? `编辑部门 ${existing.name}` : '新增部门'} onClick={(e) => e.stopPropagation()}>
+        <div className="org-modal-head"><h3>{existing ? `编辑部门 · ${existing.name}` : '新增部门'}</h3><button type="button" className="icon-btn" onClick={onClose} aria-label="关闭"><X size={18} /></button></div>
         <label>部门名称<input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：华北运营部" /></label>
         <div className="org-form-grid">
           <label>层级类型<select value={kind} onChange={(e) => setKind(e.target.value as OrgNodeKind)}>{KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</select></label>

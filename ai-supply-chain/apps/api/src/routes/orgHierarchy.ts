@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx'
 import { z } from 'zod'
 import { ok, fail } from '../http'
 import { authMiddleware, requireRole } from '../middleware/auth'
+import { db } from '../db'
 import {
   listOrgTree, saveOrgNode, deleteOrgNode, assignNodeAssignees, confirmEqualAssignment,
   removeAssignee, getUserOrgDetail, checkHierarchy,
@@ -15,7 +16,16 @@ import {
   saveRoleConfig, deleteRoleConfig, reorderRoleConfigs,
   savePermissionPoint, deletePermissionPoint, reorderPermissionPoints,
 } from '../modules/permission/orgConfigService'
-import { importOrgWorkbook, exportOrgWorkbook, type OrgImportRow } from '../modules/permission/orgImportService'
+import {
+  importOrgWorkbook, exportOrgWorkbook, previewOrgWorkbook,
+  ORG_IMPORT_HEADERS, type OrgImportRow,
+} from '../modules/permission/orgImportService'
+import {
+  buildRolePermissionRows, previewPermissionMatrix, applyPermissionMatrix, permissionGuideRows,
+  PERMISSION_IMPORT_HEADERS, type PermissionImportRow,
+} from '../modules/permission/orgPermissionImportService'
+import { listPermissionPoints } from '../modules/permission/permissionService'
+import { listRoleConfigs } from '../modules/permission/orgConfigService'
 import type { DataScope, OrgNodeKind } from '../modules/permission/permissionTypes'
 
 export const orgHierarchyRouter = Router()
@@ -169,35 +179,128 @@ orgHierarchyRouter.delete('/config/points/:id', ADMIN, async (req, res) => {
   catch (error) { fail(res, 400, error instanceof Error ? error.message : '删除权限点失败') }
 })
 
-orgHierarchyRouter.get('/import/template', ADMIN, async (_req, res) => {
-  const template: OrgImportRow[] = [{
-    上级节点: '决策层', 节点名称: '华东大区', 节点类型: '大区', 用户账号: 'city_zhang',
-    姓名: '张敏', 角色: '城市经理', 主副: '主', 数据范围: '本市', 可见场地: '杭州龙翔桥店，宁波鼓楼店',
-    权限点: '查看数据，查看预警',
-  }]
-  const sheet = XLSX.utils.json_to_sheet(template)
+function parseOrgWorkbookRows(buffer: Buffer): OrgImportRow[] {
+  const workbook = XLSX.read(buffer, { type: 'buffer' })
+  const sheet = workbook.Sheets[workbook.SheetNames[0]]
+  if (!sheet) throw new Error('表格内容为空')
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
+  return rows.map((row) => ({
+    上级节点: String(row['上级节点'] ?? '').trim(), 节点名称: String(row['节点名称'] ?? '').trim(),
+    节点类型: String(row['节点类型'] ?? '').trim(), 用户账号: String(row['用户账号'] ?? '').trim(),
+    姓名: String(row['姓名'] ?? '').trim(), 角色: String(row['角色'] ?? '').trim(), 主副: String(row['主副'] ?? '').trim(),
+    数据范围: String(row['数据范围'] ?? '').trim(), 可见场地: String(row['可见场地'] ?? '').trim(),
+    权限点: String(row['权限点'] ?? '').trim(),
+  })).filter((row) => row.节点名称 || row.上级节点)
+}
+
+orgHierarchyRouter.get('/import/template', ADMIN, async (req, res) => {
+  const [users, points] = await Promise.all([
+    db.query<{ username: string }>('SELECT username FROM users WHERE tenant_id=? ORDER BY username', [req.user!.tenantId]),
+    listPermissionPoints(req.user!.tenantId),
+  ])
+  const account = users.find((u) => u.username === 'city_zhang')?.username || users[0]?.username || 'admin'
+  const example: OrgImportRow = {
+    上级节点: '', 节点名称: '华东示例门店（请替换或删除）', 节点类型: '门店', 用户账号: account,
+    姓名: '', 角色: '城市经理', 主副: '主', 数据范围: '本市', 可见场地: '杭州龙翔桥店，宁波鼓楼店',
+    权限点: '查看门店，查看货品，查看指标',
+  }
+  const sheet = XLSX.utils.aoa_to_sheet([
+    [...ORG_IMPORT_HEADERS],
+    ORG_IMPORT_HEADERS.map((key) => example[key] ?? ''),
+  ])
+  sheet['!cols'] = [{ wch: 14 }, { wch: 26 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 8 }, { wch: 10 }, { wch: 26 }, { wch: 44 }]
+  const guide = XLSX.utils.aoa_to_sheet([
+    ['项目', '说明'],
+    ['使用方式', '第一张表「组织与人员」每行一个组织节点或人员赋权；先上传预览校验，确认无误后再应用。'],
+    ['节点类型', '决策层 / 部门 / 大区 / 城市 / 门店（仓库请选门店）'],
+    ['数据范围', '本岗 / 本店 / 本市 / 全部'],
+    ['主副', '主 或 副（同一节点仅一个主负责人）'],
+    ['用户账号', `已存在账号：${users.map((u) => u.username).join('、') || '无'}`],
+    ['可见场地', '多个场地用逗号分隔；留空表示按角色数据范围判定'],
+    ['权限点', '可填权限名称或权限标识（编码），多个用逗号分隔；留空时自动套用角色默认权限'],
+    ['权限点说明', points.map((p) => `${p.name}(${p.code})`).join('、')],
+    ['整批校验', '任意一行有错误时整批不会写入，请按预览中的行号与原因修正后重新上传。'],
+  ])
+  guide['!cols'] = [{ wch: 14 }, { wch: 110 }]
   const workbook = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(workbook, sheet, '组织与人员')
+  XLSX.utils.book_append_sheet(workbook, guide, '填写说明')
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-  res.setHeader('Content-Disposition', 'attachment; filename="组织人员导入模板.xlsx"')
+  res.setHeader('Content-Disposition', 'attachment; filename="org-import-template.xlsx"')
   res.send(buffer)
+})
+
+orgHierarchyRouter.post('/import/preview', ADMIN, upload.single('file'), async (req, res) => {
+  if (!req.file) { fail(res, 400, '请上传文件'); return }
+  try {
+    const rows = parseOrgWorkbookRows(req.file.buffer)
+    if (!rows.length) { fail(res, 400, '未读取到有效数据行，请确认使用最新模板'); return }
+    if (rows.length > 500) { fail(res, 400, '单次导入不得超过 500 行'); return }
+    ok(res, await previewOrgWorkbook(req.user!, rows))
+  } catch (error) { fail(res, 400, error instanceof Error ? error.message : '解析失败') }
 })
 
 orgHierarchyRouter.post('/import', ADMIN, upload.single('file'), async (req, res) => {
   if (!req.file) { fail(res, 400, '请上传文件'); return }
   try {
-    const workbook = XLSX.read(req.file.buffer, { type: 'buffer' })
-    const sheet = workbook.Sheets[workbook.SheetNames[0]]
-    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' })
-    const normalized: OrgImportRow[] = rows.map((row) => ({
-      上级节点: String(row['上级节点'] ?? ''), 节点名称: String(row['节点名称'] ?? ''),
-      节点类型: String(row['节点类型'] ?? ''), 用户账号: String(row['用户账号'] ?? ''),
-      姓名: String(row['姓名'] ?? ''), 角色: String(row['角色'] ?? ''), 主副: String(row['主副'] ?? ''),
-      数据范围: String(row['数据范围'] ?? ''), 可见场地: String(row['可见场地'] ?? ''), 权限点: String(row['权限点'] ?? ''),
-    })).filter((row) => row.节点名称)
-    if (normalized.length > 500) { fail(res, 400, '单次导入不得超过 500 行'); return }
-    ok(res, await importOrgWorkbook(req.user!, normalized))
+    const rows = parseOrgWorkbookRows(req.file.buffer)
+    if (!rows.length) { fail(res, 400, '未读取到有效数据行，请确认使用最新模板'); return }
+    if (rows.length > 500) { fail(res, 400, '单次导入不得超过 500 行'); return }
+    ok(res, await importOrgWorkbook(req.user!, rows))
+  } catch (error) { fail(res, 400, error instanceof Error ? error.message : '导入失败') }
+})
+
+const permissionRowsSchema = z.object({
+  rows: z.array(z.record(z.string(), z.unknown())).min(1).max(500),
+})
+function normalizePermissionRows(input: Array<Record<string, unknown>>): PermissionImportRow[] {
+  const keys = ['角色', '数据范围', '可见场地', '品类范围', '数据维度', '敏感字段', '权限点'] as const
+  return input.map((raw) => {
+    const row: Record<string, string | undefined> = {}
+    for (const key of keys) {
+      if (key in raw) row[key] = String(raw[key] ?? '').trim()
+    }
+    if (!('角色' in row)) row['角色'] = ''
+    return row as unknown as PermissionImportRow
+  })
+}
+
+orgHierarchyRouter.get('/config/permissions/template', ADMIN, async (req, res) => {
+  const [rows, points, roleConfigs] = await Promise.all([
+    buildRolePermissionRows(req.user!.tenantId),
+    listPermissionPoints(req.user!.tenantId),
+    listRoleConfigs(req.user!.tenantId),
+  ])
+  const matrix = XLSX.utils.aoa_to_sheet([
+    [...PERMISSION_IMPORT_HEADERS],
+    ...rows.map((row) => PERMISSION_IMPORT_HEADERS.map((key) => row[key] ?? '')),
+  ])
+  matrix['!cols'] = [{ wch: 18 }, { wch: 10 }, { wch: 26 }, { wch: 22 }, { wch: 24 }, { wch: 26 }, { wch: 70 }]
+  const guide = XLSX.utils.json_to_sheet(permissionGuideRows(points, roleConfigs.map((r) => r.role)))
+  guide['!cols'] = [{ wch: 24 }, { wch: 110 }]
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, matrix, '角色权限矩阵')
+  XLSX.utils.book_append_sheet(workbook, guide, '填写说明')
+  const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' })
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+  res.setHeader('Content-Disposition', 'attachment; filename="role-permission-matrix.xlsx"')
+  res.send(buffer)
+})
+
+orgHierarchyRouter.post('/permissions/import/preview', ADMIN, async (req, res) => {
+  const parsed = permissionRowsSchema.safeParse(req.body)
+  if (!parsed.success) { fail(res, 400, '导入数据格式无效'); return }
+  try {
+    ok(res, await previewPermissionMatrix(req.user!, normalizePermissionRows(parsed.data.rows)))
+  } catch (error) { fail(res, 400, error instanceof Error ? error.message : '预览失败') }
+})
+
+orgHierarchyRouter.post('/permissions/import/apply', ADMIN, async (req, res) => {
+  const parsed = permissionRowsSchema.safeParse(req.body)
+  if (!parsed.success) { fail(res, 400, '导入数据格式无效'); return }
+  try {
+    ok(res, await applyPermissionMatrix(req.user!, normalizePermissionRows(parsed.data.rows)))
   } catch (error) { fail(res, 400, error instanceof Error ? error.message : '导入失败') }
 })
 

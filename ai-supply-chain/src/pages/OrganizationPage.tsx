@@ -13,7 +13,7 @@ import OrgTree from '../features/organization/OrgTree'
 import DragAssignBoard from '../features/organization/DragAssignBoard'
 import NodeManager from '../features/organization/NodeManager'
 import OrganizationSecondaryPanel from '../features/organization/OrganizationSecondaryPanel'
-import type { PermissionExportRow } from '../features/organization/organizationExcel'
+import { ErrorState, LoadingState } from '../components/ui'
 import type { PersonSummary } from '../features/organization/orgTypes'
 
 interface Notice { text: string; kind: 'success' | 'error'; id: number }
@@ -21,9 +21,9 @@ type NodeTarget = { type: 'new'; parentId: string | null } | { type: 'edit'; nod
 
 /** 与后端 ROLE_DEFAULT_GRANTS 对齐的角色默认权限映射，拖拽赋权时套用。 */
 const CODE_SET: Record<string, string[]> = {
-  '系统管理员': ['region.view', 'region.manage', 'region.export', 'region.approve', 'store.view', 'store.manage', 'store.export', 'store.approve', 'people.view', 'people.manage', 'people.export', 'people.approve', 'goods.view', 'goods.manage', 'goods.export', 'goods.approve', 'metric.view', 'metric.manage', 'metric.export', 'metric.approve'],
-  '总部供应链/采购': ['region.view', 'region.manage', 'region.export', 'region.approve', 'store.view', 'store.export', 'goods.view', 'goods.manage', 'goods.export', 'goods.approve', 'metric.view', 'metric.manage', 'metric.export', 'metric.approve', 'people.view'],
-  '城市经理': ['region.view', 'store.view', 'store.manage', 'store.export', 'store.approve', 'people.view', 'people.manage', 'people.approve', 'goods.view', 'goods.manage', 'goods.approve', 'metric.view', 'metric.manage'],
+  '系统管理员': ['region.view', 'region.manage', 'region.export', 'region.approve', 'store.view', 'store.manage', 'store.export', 'store.approve', 'people.view', 'people.manage', 'people.export', 'people.approve', 'goods.view', 'goods.manage', 'goods.export', 'goods.approve', 'metric.view', 'metric.manage', 'metric.export', 'metric.approve', 'finance.view', 'finance.manage', 'finance.export', 'finance.approve'],
+  '总部供应链/采购': ['region.view', 'region.manage', 'region.export', 'region.approve', 'store.view', 'store.export', 'goods.view', 'goods.manage', 'goods.export', 'goods.approve', 'metric.view', 'metric.manage', 'metric.export', 'metric.approve', 'finance.view', 'finance.manage', 'finance.export', 'people.view'],
+  '城市经理': ['region.view', 'store.view', 'store.manage', 'store.export', 'store.approve', 'people.view', 'people.manage', 'people.approve', 'goods.view', 'goods.manage', 'goods.approve', 'metric.view', 'metric.manage', 'finance.view', 'finance.export'],
   '店长': ['store.view', 'store.manage', 'people.view', 'people.manage', 'goods.view', 'goods.manage', 'metric.view'],
   '门店收货员': ['store.view', 'goods.view', 'goods.manage', 'people.view'],
   '仓库人员': ['store.view', 'store.manage', 'goods.view', 'goods.manage', 'goods.export', 'metric.view'],
@@ -91,8 +91,8 @@ export default function OrganizationPage() {
   const focusCodes = useMemo(() => [...new Set((personDetail?.nodes || []).flatMap((n) => n.permissionCodes))], [personDetail])
   const focusCities = useMemo(() => [...new Set((personDetail?.nodes || []).flatMap((n) => n.scopeNames))], [personDetail])
 
-  if (loading) return <div className="card">正在加载组织与权限数据…</div>
-  if (error || !org) return <div className="card">组织数据加载失败：{error || '未知错误'}</div>
+  if (loading) return <div className="page-state"><LoadingState label="正在加载组织与权限数据…" /></div>
+  if (error || !org) return <div className="page-state"><ErrorState message={error || '未知错误'} onRetry={refresh} /></div>
 
   const users = (catalog?.users || []).map((u) => ({ id: u.id, name: u.name, role: u.role, username: (u as { username?: string }).username || u.name }))
   const locations = tree?.locations || org.locations || []
@@ -148,11 +148,6 @@ export default function OrganizationPage() {
   }
   const togglePerson = (id: string) => setSelectedPersons((prev) => prev.includes(id) ? prev.filter((p) => p !== id) : [...prev, id])
 
-  const permissionRows: PermissionExportRow[] = org.rolePermissions.map((rp) => ({
-    角色: rp.role, 数据范围: rp.dataScope, 可见场地: (rp.scopeNames || []).join('，'),
-    权限点: org.permissionPoints.filter((p) => rp.permissionCode === p.code).map((p) => p.name).join('，'),
-  }))
-
   return (
     <>
       <SectionHead kicker="功能 · 组织管理" title={<>组织架构 <span className="grad">· 分层权限工作台</span></>} swatches active="ren" />
@@ -180,7 +175,6 @@ export default function OrganizationPage() {
           </div>
 
           <OrganizationSecondaryPanel connectors={org.connectors} guides={org.guides} orgNodes={org.orgNodes}
-            orgMappings={org.orgMappings} permissionRows={permissionRows}
             memberCount={users.length} onChanged={refreshAll} onNotice={notify} />
         </div>
       </Win>

@@ -1,0 +1,347 @@
+/* ============================================================
+   内容页排版优化层（仅作用于内容页 .content-screen）
+   原则：不改变任何颜色 / 背景 / 品牌基调；只调整字号、字重、行高、间距、网格与对齐
+   首页、登录页不在此层作用范围内
+   ============================================================ */
+
+/* ---------- 页头与通用内容节奏 ---------- */
+.content-screen .section-head { align-items: flex-end; gap: 16px; margin-bottom: 16px; }
+.content-screen .section-head .kicker { margin-bottom: 7px; font-size: 11px; letter-spacing: .1em; }
+.content-screen .section-head .h1 { font-size: clamp(24px, 2.15vw, 33px); font-weight: 760; letter-spacing: -.032em; line-height: 1.15; }
+.content-screen .section-head .muted { max-width: 780px; margin-top: 6px !important; font-size: 12.5px; line-height: 1.65; }
+.content-screen .stage { padding-top: 26px; }
+.content-screen .card { padding: 18px 20px; }
+.content-screen .card h3 { margin-bottom: 12px; font-size: 14px; line-height: 1.4; letter-spacing: -.01em; }
+.content-screen .card h3 .tag { width: 24px; height: 24px; font-size: 12px; }
+.content-screen .grid-2, .content-screen .grid-3 { gap: 14px; }
+.content-screen .side-note { margin-top: 10px; padding-top: 9px; font-size: 11px; line-height: 1.65; }
+.content-screen .seg2 { margin-bottom: 12px; }
+.content-screen .seg2 button { padding: 7px 12px; font-size: 11.5px; line-height: 1.4; }
+
+/* 指标与表格：数字等宽对齐，提升扫描速度 */
+.content-screen .kpi-band { gap: 10px; margin-bottom: 14px; }
+.content-screen .kpi { padding: 13px 15px 12px; border-radius: 12px; }
+.content-screen .kpi .kl { font-size: 10.5px; line-height: 1.4; }
+.content-screen .kpi .kv { margin: 5px 0 3px; font-size: 24px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.content-screen .kpi .kd { font-size: 10.5px; line-height: 1.5; }
+.content-screen .tbl { font-size: 12px; line-height: 1.5; }
+.content-screen .tbl th { padding: 8px 10px; font-size: 10.5px; line-height: 1.4; letter-spacing: .02em; }
+.content-screen .tbl td { padding: 9px 10px; vertical-align: middle; font-variant-numeric: tabular-nums; }
+.content-screen .tbl td b { font-weight: 700; }
+.content-screen .row { padding: 10px 0; font-size: 12.5px; line-height: 1.5; }
+.content-screen .pill { font-size: 10px; padding: 3px 8px; }
+
+/* 只读提示条与状态条：增大呼吸感，避免贴边 */
+.content-screen .peak-bar { gap: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 11.5px; line-height: 1.55; }
+.content-screen .vision { padding: 10px 12px; font-size: 11.5px; line-height: 1.65; }
+.content-screen .agent-page-stack { gap: 14px; padding: 20px 22px 24px; }
+
+/* ---------- 场景预案：阅读顺序与双栏方案卡 ---------- */
+.content-screen .playbook-page { padding: 20px 22px 24px; }
+.content-screen .scene-tag-section { padding: 13px 16px; margin-bottom: 12px; }
+.content-screen .scene-tag-toolbar { margin-bottom: 8px; gap: 10px; }
+.content-screen .scene-tag-title { font-size: 12.5px; line-height: 1.4; }
+.content-screen .scene-tag-title span { font-size: 10.5px; }
+.content-screen .scene-month-list { column-gap: 32px; }
+.content-screen .scene-month-row { padding: 5px 0; gap: 10px; }
+.content-screen .scene-month-label { flex-basis: 42px; padding-top: 6px; font-size: 10.5px; line-height: 1.3; }
+.content-screen .scene-month-tags { gap: 5px; }
+.content-screen .scene-month-tags button { padding: 5px 10px; font-size: 11px; line-height: 1.35; }
+.content-screen .industry-bar { gap: 7px; padding: 9px 12px; margin-bottom: 12px; }
+.content-screen .industry-bar > span { font-size: 11px; }
+.content-screen .industry-bar button { padding: 5px 11px; font-size: 10.5px; line-height: 1.4; }
+
+.content-screen .playbook-page .scenario-hero { padding: 22px 24px; margin-bottom: 16px; }
+.content-screen .scenario-hero .rowtop { gap: 16px; align-items: flex-start; }
+.content-screen .hero-kicker { margin-bottom: 7px; font-size: 10.5px; letter-spacing: .08em; }
+.content-screen .scenario-hero h3 { font-size: clamp(21px, 2.1vw, 26px); line-height: 1.2; letter-spacing: -.02em; }
+.content-screen .scenario-hero p { max-width: 760px; margin-top: 8px; font-size: 12.5px; line-height: 1.7; }
+.content-screen .scenario-stats { gap: 10px; margin-top: 16px; }
+.content-screen .scenario-stats div { padding: 11px 13px; }
+.content-screen .scenario-stats span { margin-bottom: 4px; font-size: 10px; }
+.content-screen .scenario-stats b { font-size: 22px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.content-screen .hero-actions { margin-top: 14px; gap: 9px; }
+.content-screen .hero-cta { height: 36px; font-size: 12px; padding: 0 15px; }
+.content-screen .hero-link { height: 34px; font-size: 11.5px; padding: 0 12px; }
+
+.content-screen .planning-report { padding: 20px 22px; border-radius: 16px; }
+.content-screen .planning-report-head { gap: 14px; align-items: flex-start; }
+.content-screen .planning-report-head h3 { font-size: 15px; line-height: 1.45; letter-spacing: -.01em; gap: 8px; }
+.content-screen .planning-meta { margin-top: 6px; font-size: 11px; line-height: 1.65; }
+.content-screen .planning-head-actions { align-items: center; gap: 8px; padding-top: 2px; }
+.content-screen .planning-controls { gap: 10px 20px; margin-top: 14px; align-items: center; }
+.content-screen .planning-control { gap: 8px; }
+.content-screen .planning-control > span { font-size: 11px; }
+.content-screen .planning-control .seg2 { margin-bottom: 0; }
+.content-screen .planning-control .seg2 button { padding: 6px 12px; font-size: 11.5px; }
+
+.content-screen .assistant-brief { margin-top: 14px; padding: 14px 16px; border-radius: 12px; }
+.content-screen .assistant-brief-head { gap: 10px; align-items: flex-start; }
+.content-screen .assistant-badge { padding: 4px 9px; font-size: 10.5px; line-height: 1.4; }
+.content-screen .assistant-brief-head b { font-size: 13.5px; line-height: 1.65; }
+.content-screen .assistant-brief p { margin-top: 8px; font-size: 12.5px; line-height: 1.8; }
+.content-screen .assistant-facts { gap: 6px; margin-top: 10px; }
+.content-screen .assistant-facts span { padding: 5px 9px; font-size: 11.5px; line-height: 1.5; }
+
+.content-screen .report-section { margin-top: 20px; }
+.content-screen .report-section-head { margin-bottom: 11px; gap: 12px; align-items: flex-end; }
+.content-screen .report-section-head h4 { font-size: 14px; line-height: 1.4; letter-spacing: -.01em; }
+.content-screen .report-section-head p { margin-top: 4px; font-size: 11.5px; line-height: 1.6; }
+.content-screen .report-section-head .seg2 button { padding: 6px 11px; font-size: 11px; }
+
+.content-screen .solution-list { gap: 12px; }
+.content-screen .solution-card { padding: 15px 16px; border-radius: 14px; }
+.content-screen .solution-risk-head { gap: 8px; line-height: 1.5; }
+.content-screen .solution-risk-head b { font-size: 13.5px; line-height: 1.45; letter-spacing: -.005em; }
+.content-screen .solution-meta { font-size: 11px; line-height: 1.5; }
+.content-screen .solution-card-body { display: grid; grid-template-columns: minmax(0, .84fr) minmax(0, 1.16fr); gap: 16px; align-items: start; margin-top: 10px; }
+.content-screen .solution-card-body.single { grid-template-columns: 1fr; }
+.content-screen .solution-brief { gap: 6px; margin: 0; }
+.content-screen .solution-brief > div { grid-template-columns: 32px minmax(0, 1fr); gap: 8px; font-size: 12px; line-height: 1.75; }
+.content-screen .solution-brief dt { flex: none; padding-top: 1px; font-size: 11px; line-height: 1.75; }
+.content-screen .solution-brief dd { line-height: 1.75; }
+.content-screen .solution-decision { min-width: 0; display: grid; gap: 8px; }
+.content-screen .solution-plan { margin-top: 0; padding: 12px 14px; border-radius: 12px; }
+.content-screen .solution-plan-head { gap: 8px; line-height: 1.5; }
+.content-screen .solution-plan-head b { font-size: 12.5px; line-height: 1.45; }
+.content-screen .solution-steps { gap: 4px; margin-top: 8px; padding-left: 19px; font-size: 12px; line-height: 1.7; }
+.content-screen .solution-plan-foot { gap: 4px; margin-top: 9px; font-size: 11.5px; line-height: 1.65; }
+.content-screen .solution-actions { margin-top: 11px; gap: 9px; }
+.content-screen .solution-actions .btn { height: 35px; padding: 0 14px; font-size: 12px; }
+.content-screen .solution-hint { font-size: 10.5px; line-height: 1.5; }
+.content-screen .solution-alt { margin-top: 0; font-size: 11.5px; line-height: 1.5; }
+.content-screen .solution-basis { margin-top: 10px; padding-top: 8px; font-size: 10.5px; line-height: 1.65; }
+.content-screen .solution-more { margin-top: 12px; }
+.content-screen .solution-more .chip { padding: 7px 14px; font-size: 11.5px; }
+
+.content-screen .planning-details { margin-top: 12px; gap: 12px; }
+.content-screen .detail-card-grid { gap: 10px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+.content-screen .detail-card { padding: 12px 13px; border-radius: 11px; }
+.content-screen .detail-card-head b { font-size: 12.5px; line-height: 1.4; }
+.content-screen .detail-lines { margin-top: 7px; font-size: 11.5px; line-height: 1.7; }
+.content-screen .strategy-fold { margin-top: 18px; padding-top: 12px; }
+.content-screen .strategy-fold > summary { font-size: 12px; line-height: 1.6; }
+
+.content-screen .playbook-snapshot { margin: 20px 0 4px; }
+.content-screen .snapshot-head { margin-bottom: 12px; gap: 12px; }
+.content-screen .snapshot-head b { font-size: 14px; line-height: 1.4; }
+.content-screen .snapshot-head span { margin-top: 3px; font-size: 11px; line-height: 1.5; }
+.content-screen .snapshot-grid { gap: 12px; }
+.content-screen .snapshot-card-btn { padding: 14px; border-radius: 12px; gap: 2px; }
+.content-screen .snapshot-card-btn .snapshot-top { font-size: 11px; }
+.content-screen .snapshot-card-btn .snapshot-top b { font-size: 12.5px; }
+.content-screen .snapshot-card-btn .snapshot-value { margin: 8px 0 8px; font-size: 25px; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.content-screen .snapshot-facts { gap: 7px; }
+.content-screen .snapshot-facts > span { padding: 7px 9px; gap: 2px; }
+.content-screen .snapshot-facts em { font-size: 10px; line-height: 1.4; }
+.content-screen .snapshot-facts b { font-size: 12px; line-height: 1.4; }
+.content-screen .snapshot-card-btn .snapshot-focus { margin-top: 9px; font-size: 11px; line-height: 1.6; }
+
+/* ---------- 组织架构：权限矩阵、组织图与人员池 ---------- */
+.content-screen .org-workbench { padding: 20px 22px 24px; }
+.content-screen .config-bands, .content-screen .region-band { gap: 10px; margin-bottom: 14px; }
+.content-screen .band-row { padding: 13px 16px; gap: 16px; align-items: flex-start; }
+.content-screen .band-label { flex: 0 0 92px; min-width: 92px; gap: 4px; padding-top: 1px; }
+.content-screen .band-label > span { font-size: 13px; line-height: 1.4; }
+.content-screen .band-items { gap: 8px; }
+.content-screen .band-chip, .content-screen .region-chip { gap: 6px; padding: 6px 9px; font-size: 11px; line-height: 1.4; }
+.content-screen .band-add { padding: 6px 10px; font-size: 11px; line-height: 1.4; }
+
+.content-screen .band-row.functional { gap: 14px; }
+.content-screen .perm-panel { gap: 9px; }
+.content-screen .perm-scroll { padding-bottom: 3px; }
+.content-screen .perm-matrix { gap: 6px; min-width: 620px; }
+.content-screen .perm-matrix .pm-head,
+.content-screen .perm-matrix .pm-row { grid-template-columns: minmax(126px, 1.15fr) repeat(4, minmax(102px, 1fr)); gap: 7px; }
+.content-screen .perm-matrix .pm-row.extra { grid-template-columns: minmax(126px, 1.15fr) 1fr; }
+.content-screen .perm-matrix .pm-corner,
+.content-screen .perm-matrix .pm-h { padding: 0 4px 4px; font-size: 10.5px; line-height: 1.4; }
+.content-screen .perm-matrix .pm-row-label { gap: 7px; font-size: 12.5px; line-height: 1.4; }
+.content-screen .perm-matrix .pm-cell { min-height: 38px; padding: 5px 8px; gap: 5px; font-size: 11px; line-height: 1.3; }
+.content-screen .pm-state { font-size: 10.5px; }
+.content-screen .perm-legend { gap: 7px 16px; padding-top: 2px; font-size: 10.5px; line-height: 1.65; }
+.content-screen .perm-legend-tip { flex: 1 1 300px; line-height: 1.65; }
+
+.content-screen .region-city-title { font-size: 11px; line-height: 1.5; }
+.content-screen .region-city-list { gap: 7px; }
+.content-screen .city-pill { padding: 5px 9px; font-size: 11px; line-height: 1.4; }
+
+.content-screen .org-workbench-main { margin: 8px 0 16px; gap: 14px; }
+.content-screen .org-workbench-main.chart-layout { grid-template-columns: minmax(0, 1fr) 272px; gap: 14px; height: calc(64vh + 96px); min-height: 580px; }
+.content-screen .org-tree-head, .content-screen .drag-board-head { gap: 8px; padding: 11px 14px; font-size: 12px; line-height: 1.4; }
+.content-screen .org-tree-head b, .content-screen .drag-board-head b { font-size: 12.5px; }
+.content-screen .drag-hint { font-size: 10px; }
+.content-screen .search-mini { padding: 5px 9px; gap: 5px; }
+.content-screen .search-mini input { width: 84px; font-size: 11px; line-height: 1.4; }
+.content-screen .chart-path { padding: 8px 14px; gap: 6px; }
+.content-screen .chart-path-label { font-size: 10px; }
+.content-screen .chart-path button { padding: 4px 9px; font-size: 10.5px; line-height: 1.4; }
+.content-screen .chart-zoom button { width: 26px; height: 26px; }
+.content-screen .chart-zoom span { font-size: 10.5px; }
+.content-screen .chart-viewport { padding: 38px 30px 56px; }
+.content-screen .chart-card { width: 210px; min-height: 132px; padding: 14px 15px; border-radius: 16px; }
+.content-screen .chart-card-top { gap: 7px; margin-bottom: 9px; min-height: 26px; }
+.content-screen .chart-kind-icon { width: 26px; height: 26px; border-radius: 8px; }
+.content-screen .chart-kind-label { font-size: 9.5px; line-height: 1.3; letter-spacing: .02em; }
+.content-screen .chart-card-name { margin-bottom: 10px; font-size: 14px; line-height: 1.35; letter-spacing: 0; }
+.content-screen .chart-owners { gap: 5px; min-height: 22px; }
+.content-screen .chart-owner { padding: 4px 8px 4px 4px; gap: 6px; font-size: 10px; line-height: 1.35; border-radius: 9px; }
+.content-screen .chart-owner-avatar { width: 21px; height: 21px; font-size: 9.5px; border-radius: 7px; }
+.content-screen .chart-owner-info b { font-size: 10px; line-height: 1.3; }
+.content-screen .chart-owner-info em { font-size: 8.5px; line-height: 1.25; }
+.content-screen .chart-card-foot { margin-top: 11px; padding-top: 8px; font-size: 9.5px; line-height: 1.4; }
+.content-screen .chart-card-foot button { font-size: 9.5px; }
+.content-screen .chart-legend { gap: 12px; padding: 9px 15px; font-size: 9.5px; line-height: 1.5; }
+.content-screen .drag-person-list.compact { padding: 8px 10px; gap: 6px; }
+.content-screen .drag-person.compact { padding: 7px 9px; gap: 7px; border-radius: 9px; }
+.content-screen .person-avatar.small { width: 24px; height: 24px; font-size: 10px; }
+.content-screen .drag-person.compact .person-meta b { font-size: 11.5px; line-height: 1.4; }
+.content-screen .drag-person.compact .person-meta em { font-size: 9.5px; line-height: 1.4; max-width: none; }
+.content-screen .in-org { padding: 1px 5px; font-size: 8.5px; }
+.content-screen .drag-board-foot.compact { padding: 9px 12px; font-size: 10px; line-height: 1.5; }
+.content-screen .org-node { padding: 9px 12px; gap: 8px; }
+.content-screen .node-name b { font-size: 12.5px; line-height: 1.4; }
+
+.content-screen .secondary-panel { border-radius: 14px; }
+.content-screen .secondary-head { padding: 12px 15px; gap: 11px; }
+.content-screen .secondary-head b { font-size: 12.5px; line-height: 1.4; }
+.content-screen .secondary-head small { font-size: 10px; line-height: 1.5; }
+.content-screen .secondary-section-head { padding: 10px 13px; gap: 10px; }
+.content-screen .secondary-section-head b { font-size: 12px; line-height: 1.4; }
+.content-screen .secondary-section-head small { font-size: 10px; line-height: 1.5; }
+.content-screen .secondary-section-body { padding: 15px 16px; }
+.content-screen .org-connector { padding: 14px; border-radius: 12px; }
+.content-screen .org-connector .cn { font-size: 13px; line-height: 1.4; }
+.content-screen .org-connector .cd { font-size: 10.5px; line-height: 1.5; }
+.content-screen .org-sync-intro b { font-size: 12.5px; line-height: 1.45; }
+.content-screen .org-sync-intro p { font-size: 11.5px; line-height: 1.75; }
+.content-screen .org-sync-bar { gap: 10px; margin-bottom: 12px; }
+.content-screen .org-sync-bar label { font-size: 11.5px; }
+.content-screen .org-sync-bar select, .content-screen .org-matrix-bar select { padding: 6px 9px; font-size: 11.5px; line-height: 1.4; }
+.content-screen .import-workbench { gap: 14px; }
+.content-screen .import-workbench .import-tool { padding: 15px; border-radius: 12px; gap: 11px; }
+.content-screen .import-tool-head { gap: 10px; }
+.content-screen .import-step-badge { width: 28px; height: 28px; font-size: 11px; }
+.content-screen .import-tool-head b { font-size: 13px; line-height: 1.4; }
+.content-screen .import-tool-head p { margin-top: 3px; font-size: 11.5px; line-height: 1.7; }
+.content-screen .import-step-row { padding: 9px 10px; gap: 6px; }
+.content-screen .import-step-row > span { font-size: 10.5px; line-height: 1.4; }
+.content-screen .import-actions { gap: 7px; }
+.content-screen .import-file-name { font-size: 10.5px; }
+.content-screen .import-summary { gap: 7px; }
+.content-screen .import-summary span { padding: 5px 9px; font-size: 10.5px; line-height: 1.4; }
+.content-screen .import-errors { padding: 10px 12px; font-size: 11.5px; line-height: 1.7; }
+.content-screen .import-errors b { margin-bottom: 4px; font-size: 11.5px; }
+.content-screen .import-table .tbl { font-size: 11.5px; }
+.content-screen .import-table .tbl th, .content-screen .import-table .tbl td { padding: 7px 9px; }
+.content-screen .import-apply-row { gap: 9px; }
+.content-screen .org-tabs button { padding: 6px 11px; font-size: 11px; }
+.content-screen .org-matrix-bar { margin: 12px 0; gap: 10px; }
+.content-screen .org-matrix-bar label { font-size: 11px; }
+.content-screen .org-matrix-row { padding: 9px 12px; font-size: 11px; line-height: 1.5; }
+.content-screen .org-scope-panel, .content-screen .org-modal { font-size: 12px; }
+.content-screen .org-modal h3 { font-size: 16px; line-height: 1.4; margin-bottom: 16px; }
+.content-screen .org-modal label { margin-bottom: 12px; font-size: 11px; line-height: 1.5; }
+.content-screen .org-guide-title { margin: 10px 0 6px; font-size: 10.5px; letter-spacing: .01em; line-height: 1.4; }
+.content-screen .org-guide-line, .content-screen .org-guide-note { font-size: 11px; line-height: 1.7; }
+.content-screen .oa-stepper li { padding: 9px 11px; font-size: 11.5px; line-height: 1.4; }
+.content-screen .oa-guide-grid { gap: 16px; padding: 13px 14px; }
+.content-screen .oa-list, .content-screen .oa-steps-list { font-size: 11.5px; line-height: 1.75; }
+.content-screen .ph-row { font-size: 10px; line-height: 1.55; margin-bottom: 7px; }
+
+/* ---------- 场地 / 商品 / 物流 / 设置 / 洞察等内容页 ---------- */
+.content-screen .floor-wrap { gap: 14px; }
+.content-screen .floor { height: 420px; }
+.content-screen .floor-legend { gap: 10px 14px; margin-top: 10px; font-size: 11px; line-height: 1.5; }
+.content-screen .crumb { margin-bottom: 6px; font-size: 11px; line-height: 1.5; }
+.content-screen .drill { gap: 9px; }
+.content-screen .drill-item { padding: 11px 12px; border-radius: 11px; }
+.content-screen .drill-item .n { font-size: 12.5px; line-height: 1.4; }
+.content-screen .drill-item .s { margin-top: 3px; font-size: 11px; line-height: 1.55; }
+.content-screen .connector { padding: 12px 13px; gap: 11px; }
+.content-screen .connector .ci { width: 34px; height: 34px; font-size: 14px; }
+.content-screen .connector .cn { font-size: 12.5px; line-height: 1.4; }
+.content-screen .connector .cd { margin-top: 2px; font-size: 11px; line-height: 1.5; }
+
+.content-screen .goods-card { padding: 16px; }
+.content-screen .goods-top { gap: 12px; margin-bottom: 12px; }
+.content-screen .goods-img { width: 52px; height: 52px; border-radius: 12px; font-size: 23px; }
+.content-screen .goods-name { font-size: 14px; line-height: 1.4; }
+.content-screen .goods-sku { margin-top: 3px; font-size: 10.5px; line-height: 1.4; }
+.content-screen .metric { padding: 7px 0; font-size: 12px; line-height: 1.5; }
+
+.content-screen .flowline { padding: 4px 2px 10px; }
+.content-screen .step { padding: 12px 12px 11px; border-radius: 12px; min-width: 116px; }
+.content-screen .step .si { margin-bottom: 5px; font-size: 16px; line-height: 1.2; }
+.content-screen .step .sn { font-size: 12px; line-height: 1.4; }
+.content-screen .step .sd { margin-top: 4px; font-size: 10px; line-height: 1.55; }
+.content-screen .step-detail { margin-top: 10px; padding: 13px 14px; font-size: 11.5px; line-height: 1.75; }
+
+.content-screen .agent-settings-entry { padding: 16px 18px; gap: 16px; }
+.content-screen .agent-settings-copy h3 { margin-bottom: 5px; font-size: 16px; line-height: 1.4; }
+.content-screen .agent-settings-copy p { margin-bottom: 9px; font-size: 12px; line-height: 1.65; }
+.content-screen .agent-settings-meta { gap: 7px; margin-top: 7px; }
+.content-screen .agent-settings-meta span { padding: 4px 9px; font-size: 10.5px; line-height: 1.4; }
+.content-screen .agent-persona-card p { margin: 4px 0 11px; font-size: 12px; line-height: 1.65; }
+.content-screen .persona-row { gap: 9px; }
+.content-screen .persona-chip { padding: 11px 13px; gap: 4px; }
+.content-screen .persona-chip b { font-size: 12.5px; line-height: 1.4; }
+.content-screen .persona-chip small { font-size: 10.5px; line-height: 1.5; }
+.content-screen .set-row { padding: 14px 0; gap: 16px; }
+.content-screen .set-row .t { margin-bottom: 3px; font-size: 13.5px; line-height: 1.4; }
+.content-screen .set-row .d { font-size: 11.5px; line-height: 1.6; }
+.content-screen .integration-hero { padding: 22px 24px; margin-bottom: 16px; border-radius: 16px; }
+.content-screen .integration-hero h3 { margin-bottom: 7px; font-size: 20px; line-height: 1.35; }
+.content-screen .integration-hero p { max-width: 760px; font-size: 12.5px; line-height: 1.7; }
+.content-screen .protos { gap: 7px; margin-top: 14px; }
+.content-screen .url-box { padding: 10px 13px; font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.content-screen .settings-jump { gap: 8px; margin-bottom: 10px; }
+.content-screen .settings-jump .chip { padding: 6px 11px; font-size: 11.5px; }
+
+.content-screen .filter-row { gap: 10px; }
+.content-screen .filter-row label { font-size: 12.5px; }
+.content-screen .anomaly-item { padding: 11px 13px; border-radius: 11px; }
+.content-screen .anomaly-item b { font-size: 12px; line-height: 1.4; }
+.content-screen .anomaly-item span { margin-top: 4px; font-size: 11.5px; line-height: 1.65; }
+.content-screen .anomaly-item small { margin-top: 5px; font-size: 10.5px; line-height: 1.5; }
+
+/* 商品卡：桌面四列提高扫读效率，缩小心卡片纵向占位 */
+.content-screen .goods-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.content-screen .goods-card { padding: 14px 15px; }
+.content-screen .goods-card .goods-top { margin-bottom: 10px; gap: 11px; }
+.content-screen .goods-card .vision { margin-top: 10px; padding: 8px 10px; font-size: 10.5px; line-height: 1.55; }
+
+/* 响应式：排版在窄屏保持可读与不挤压 */
+@media (max-width: 1100px) {
+  .content-screen .org-workbench-main.chart-layout { grid-template-columns: 1fr; height: auto; }
+}
+@media (max-width: 900px) {
+  .content-screen .solution-card-body { grid-template-columns: 1fr; gap: 10px; }
+  .content-screen .section-head .h1 { font-size: clamp(23px, 5.2vw, 30px); }
+  .content-screen .band-row { flex-direction: column; gap: 9px; }
+  .content-screen .band-label { flex: none; flex-direction: row; align-items: center; min-width: 0; }
+  .content-screen .org-workbench { padding: 16px; }
+  .content-screen .playbook-page { padding: 16px; }
+  .content-screen .planning-report { padding: 16px; }
+  .content-screen .agent-page-stack { padding: 16px; }
+}
+@media (max-width: 640px) {
+  .content-screen .card { padding: 15px 16px; }
+  .content-screen .planning-report { padding: 14px 15px; }
+  .content-screen .solution-card { padding: 13px 14px; }
+  .content-screen .solution-risk-head b { font-size: 13px; }
+  .content-screen .scene-tag-section { padding: 12px 13px; }
+  .content-screen .peak-bar { align-items: flex-start; flex-wrap: wrap; row-gap: 6px; }
+  .content-screen .kpi .kv { font-size: 22px; }
+  .content-screen .snapshot-card-btn .snapshot-value { font-size: 23px; }
+  .content-screen .org-workbench { padding: 14px; }
+  .content-screen .playbook-page { padding: 14px; }
+}
+
+/* 首页主标题与内容页主标题保持同一字号与行高节奏 */
+.screen[data-screen='home'] .section-head { align-items: flex-end; gap: 16px; margin-bottom: 16px; }
+.screen[data-screen='home'] .section-head .kicker { margin-bottom: 7px; font-size: 11px; letter-spacing: .1em; }
+.screen[data-screen='home'] .section-head .h1 { font-size: clamp(24px, 2.15vw, 33px); font-weight: 760; letter-spacing: -.032em; line-height: 1.15; }
+@media (max-width: 900px) {
+  .screen[data-screen='home'] .section-head .h1 { font-size: clamp(23px, 5.2vw, 30px); }
+}

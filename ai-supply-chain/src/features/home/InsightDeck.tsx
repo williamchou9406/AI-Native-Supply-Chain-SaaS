@@ -1,9 +1,10 @@
 import { ArrowUpRight, MapPin, Sparkles, TrendingUp } from 'lucide-react'
 import { useAgentStore } from '../../store/agent'
 import type { InsightCard, TaskCardPriority } from '../../types'
+import { priorityLabel as localizePriority } from '../../utils/labels'
 
 const priorityOrder: Record<TaskCardPriority, number> = { urgent: 0, high: 1, mid: 2, low: 3 }
-const priorityLabel: Record<TaskCardPriority, string> = { urgent: 'P0 紧急', high: 'P1 高', mid: 'P2 关注', low: 'P3 常规' }
+const priorityLabel: Record<TaskCardPriority, string> = { urgent: localizePriority('P0 紧急'), high: localizePriority('P1 高'), mid: localizePriority('P2 关注'), low: localizePriority('P3 常规') }
 const kindLabel: Record<InsightCard['kind'], string> = {
   risk: '风险预测', expiry: '效期预测', stock: '库存预测', logistics: '物流预测', finance: '经营预测',
   demand: '动销预测', coverage: '结构预测',
@@ -37,7 +38,7 @@ export default function InsightDeck() {
               disabled={thinking}
               onClick={() => runInsightCard(card)}
               title={`${card.title}\n信号：${card.signal}\n预测：${card.prediction}\n建议：${card.suggestion}`}
-              aria-label={`${priorityLabel[card.priority]} ${card.title}，点击让 Agent 给出解决方案`}
+              aria-label={`${priorityLabel[card.priority]} ${card.title}，点击让智能助理给出解决方案`}
             >
               <div className="insight-top">
                 <span className="insight-rank">{String(index + 1).padStart(2, '0')}</span>

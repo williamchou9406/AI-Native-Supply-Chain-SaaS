@@ -88,7 +88,7 @@ export default function AvatarConfigPanel() {
           <div className="avatar-config-preview">
             <AvatarPreview config={config} />
             <div className="avatar-preview-name">{config.name}</div>
-            <small>设定完成后，点击右下角数字人即可唤起 Agent</small>
+            <small>设定完成后，点击右下角数字人即可唤起智能助理</small>
           </div>
         </div>
       </div>
