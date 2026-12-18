@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { Request, Response, NextFunction } from 'express'
 import { config } from '../config'
 import { db } from '../db'
-import { ROLE_DEFAULT_GRANTS, SENSITIVE_FIELDS } from '../modules/permission/permissionTypes'
+import { AMOUNT_PERMISSION_CODES, ROLE_DEFAULT_GRANTS, SENSITIVE_FIELDS } from '../modules/permission/permissionTypes'
 
 const ISSUER = 'supply-ai-api'
 const AUDIENCE = 'supply-ai-web'
@@ -70,8 +70,10 @@ export async function loadAuthContext(
       'SELECT permission_code,field_scope,category_scope FROM role_permissions WHERE tenant_id=? AND role=?', [tenantId, role],
     ),
     db.query<{ permission_codes: string }>(
-      'SELECT permission_codes FROM scenario_grants WHERE tenant_id=? AND enabled=1 AND effective_from<=? AND effective_to>=?',
-      [tenantId, new Date().toISOString(), new Date().toISOString()],
+      `SELECT permission_codes FROM scenario_grants
+       WHERE tenant_id=? AND enabled=1 AND effective_from<=? AND effective_to>=?
+         AND (role=? OR role='' OR role='*')`,
+      [tenantId, new Date().toISOString(), new Date().toISOString(), role],
     ),
     db.query<{ permission_codes: string; field_scope?: string; category_scope?: string }>(
       'SELECT permission_codes,field_scope,category_scope FROM node_assignees WHERE tenant_id=? AND user_id=?', [tenantId, userId],
@@ -94,7 +96,7 @@ export async function loadAuthContext(
   for (const row of [...permRows, ...nodeRows]) parseCodeList(row.category_scope).forEach((cat) => categorySet.add(cat))
 
   const roleConfigured = permRows.length > 0
-  const amountFromCodes = ['metric.manage', 'metric.export', 'metric.approve', 'finance.view', 'finance.manage', 'finance.export', 'finance.approve'].some((c) => codes.has(c))
+  const amountFromCodes = (AMOUNT_PERMISSION_CODES as readonly string[]).some((c) => codes.has(c))
   const legacyAmount = ['城市经理', '供应链计划', '系统管理员'].includes(role) || dbAmountPermission
   return {
     permissionCodes: [...codes],

@@ -47,6 +47,8 @@ const nodeSchema = z.object({
   locationId: z.string().optional(),
 })
 
+// 城市经理可维护组织节点。提权链的真正堵截点在 assignNodeAssignees 的操作者权限上限校验：
+// 即使自建了无上级节点，非管理员也无法为其赋予超出自身角色的权限（含 dataScope/权限码/敏感字段）。
 orgHierarchyRouter.post('/tree/node', MANAGER, async (req, res) => {
   const parsed = nodeSchema.safeParse(req.body)
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { queryClient } from './api/queryClient'
 import { useUIStore } from './store/ui'
+import { useAgentStore } from './store/agent'
 import TopBar from './components/TopBar'
 import FloatingAgentHost from './components/FloatingAgentHost'
 import SideDock from './components/SideDock'
@@ -40,6 +41,14 @@ function AppShell() {
   const restoreSession = useUIStore((s) => s.restoreSession)
 
   useEffect(() => { restoreSession() }, [restoreSession])
+
+  // Agent 主动汇报在应用顶层初始化：刷新后停留在任意页面都能收到晨报/洞察，
+  // 不再依赖必须先进入首页。bootstrap 内部幂等，重复调用无害。
+  const currentUser = useUIStore((s) => s.currentUser)
+  const bootstrapAgent = useAgentStore((s) => s.bootstrap)
+  useEffect(() => {
+    if (hydrated && currentUser) bootstrapAgent(currentUser.id, currentUser.name)
+  }, [hydrated, currentUser, bootstrapAgent])
 
   if (!hydrated) return <div className="session-restoring" role="status" aria-live="polite">正在恢复你的工作会话…</div>
 

@@ -1,8 +1,9 @@
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
+# 同源部署：前端默认使用 /api，由 nginx 反代到后端；无需在构建期注入后端地址。
 RUN npm run build
 
 FROM nginx:alpine

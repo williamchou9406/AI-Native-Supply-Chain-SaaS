@@ -1,6 +1,6 @@
 import { db } from '../../db'
 import type { AuthUser } from '../../middleware/auth'
-import { ROLE_DEFAULT_GRANTS, SENSITIVE_FIELDS } from '../permission/permissionTypes'
+import { FULL_SCOPE_ROLES, ROLE_DEFAULT_GRANTS, SENSITIVE_FIELDS } from '../permission/permissionTypes'
 
 export interface ScopeInfo {
   allLocations: boolean
@@ -48,7 +48,7 @@ export async function resolveScope(user: AuthUser): Promise<ScopeInfo> {
   const scope = [user.scope || '', ...mapped.map((m) => m.scope)].join(' · ')
 
   // 只有特权角色允许「全租户/全市」关键词，避免店长/仓库主管在自由文本中夹带获得全局范围。
-  const privileged = user.role === '系统管理员' || user.role === '供应链计划'
+  const privileged = (FULL_SCOPE_ROLES as readonly string[]).includes(user.role)
   if (privileged && /全租户|全市/.test(scope)) return all(rows)
 
   if (user.role === '城市经理') {

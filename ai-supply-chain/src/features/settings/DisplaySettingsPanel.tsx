@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Palette } from 'lucide-react'
 import { useUIStore, type Appearance, type Density, type MotionPreference } from '../../store/ui'
 import Toggle from '../../components/common/Toggle'
 
@@ -53,6 +54,7 @@ export default function DisplaySettingsPanel() {
   return (
     <div className="mac-settings" role="region" aria-label="页面展示参数">
       <div className="mac-settings-titlebar">
+        <span className="ui-card-icon" aria-hidden="true"><Palette size={15} /></span>
         <b>页面展示</b>
         <small>外观、强调色、文字密度与动态效果 · 自动保存到当前浏览器</small>
       </div>

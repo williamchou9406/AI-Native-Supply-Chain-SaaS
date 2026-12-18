@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from 'express'
 
-const SENSITIVE = ['password', 'token', 'authorization', 'api_key', 'apikey', 'secret', 'card', 'id_card']
+const SENSITIVE = ['password', 'token', 'authorization', 'api_key', 'apikey', 'secret', 'card', 'id_card', 'invitecode', 'credentials', 'credentialsref']
 const FREE_TEXT = ['message', 'question', 'prompt', 'scope', 'content']
 
 function summarizeText(value: unknown) {

@@ -5,7 +5,7 @@ import { recordEvent } from '../memory/behaviorEventService'
 import type { AuthUser } from '../../middleware/auth'
 import { createConfirmation, consumeConfirmation, peekConfirmation } from '../agent/confirmationService'
 import {
-  DATA_SCOPE_RANK,
+  DATA_SCOPE_RANK, ROLE_DEFAULT_GRANTS,
   type DataScope, type OrgNodeKind, type OrgNodeSource, type OrgTreeNode, type ScopeDimension,
   type NodeAssignee, type HierarchyCheck,
 } from './permissionTypes'
@@ -213,6 +213,32 @@ async function writeAssignee(store: DbAdapter, tenantId: string, nodeId: string,
   await store.execute('UPDATE users SET token_version=token_version+1 WHERE id=? AND tenant_id=?', [item.userId, tenantId])
 }
 
+/**
+ * 操作者权限上限校验（fail-closed 纵深防御）：非系统管理员不得赋予超出自身角色默认权限的任何授权，
+ * 防止「自建根节点 + 无上级即放行」的提权链。系统管理员可授予其角色默认范围内的权限。
+ */
+function assertWithinActorAuthority(actor: AuthUser, node: NodeRow, item: {
+  userId: string; dataScope: DataScope; permissionCodes: string[]
+  scopeDimensions?: ScopeDimension[]; fieldScope?: string[]
+}) {
+  if (actor.role === '系统管理员') return
+  // 无上级节点（根/决策层）的赋权只能由系统管理员执行，避免自造根节点自我提权。
+  if (!node.parent_id) throw new Error('根/决策层节点赋权仅系统管理员可执行')
+  const grant = ROLE_DEFAULT_GRANTS[actor.role]
+  if (!grant) throw new Error('当前角色无权执行赋权操作')
+  const actorRank = DATA_SCOPE_RANK[grant.dataScope] ?? 0
+  if ((DATA_SCOPE_RANK[item.dataScope] ?? 0) > actorRank) throw new Error('数据范围不得超出操作者自身权限')
+  const allowedCodes = new Set(grant.codes)
+  const extraCodes = item.permissionCodes.filter((code) => !allowedCodes.has(code))
+  if (extraCodes.length) throw new Error(`权限点不得超出操作者自身权限：${extraCodes.join('、')}`)
+  const allowedDims = new Set(grant.scopeDimensions)
+  const extraDims = (item.scopeDimensions || []).filter((d) => !allowedDims.has(d))
+  if (extraDims.length) throw new Error('数据维度不得超出操作者自身权限')
+  const allowedFields = new Set(grant.fieldScope)
+  const extraFields = (item.fieldScope || []).filter((f) => !allowedFields.has(f))
+  if (extraFields.length) throw new Error('敏感字段不得超出操作者自身权限')
+}
+
 /** 批量赋权：整批先做层级校验，全部通过才在单事务写入；等于上级的项生成确认令牌交 superior 消费。 */
 export async function assignNodeAssignees(actor: AuthUser, nodeId: string, items: Array<{
   userId: string; primary: boolean; role: string; dataScope: DataScope; scopeNames: string[]; permissionCodes: string[]
@@ -220,6 +246,7 @@ export async function assignNodeAssignees(actor: AuthUser, nodeId: string, items
 }>): Promise<{ applied: number; needsConfirm: Array<{ userId: string; token: string; superiorName: string }> }> {
   const node = (await db.query<NodeRow>('SELECT * FROM org_nodes WHERE id=? AND tenant_id=?', [nodeId, actor.tenantId]))[0]
   if (!node) throw new Error('组织节点不存在')
+  for (const item of items) assertWithinActorAuthority(actor, node, item)
   const checks = await Promise.all(items.map((item) => checkHierarchy(actor.tenantId, nodeId, item.dataScope, item.permissionCodes,
     { scopeDimensions: item.scopeDimensions, fieldScope: item.fieldScope })))
   const denied = checks.findIndex((c) => !c.allowed && !c.needsConfirm)

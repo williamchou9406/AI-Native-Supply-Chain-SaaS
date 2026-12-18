@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, CalendarDays, Check, ChevronDown, Eye, EyeOff, GripVertical, Plus, Settings2, X } from 'lucide-react'
 import { savePlaybookScenes, type CalendarHoliday, type PlaybookScenePreference, type SceneCalendar } from '../../api/client'
 import { sceneLevelLabel } from '../../utils/labels'
+import { uuid } from '../../lib/uuid'
 
 type SceneGroup = { month: number; label: string; scenes: string[] }
 
@@ -17,7 +18,7 @@ interface Props {
 
 type DraftScene = PlaybookScenePreference & { _key: string }
 function withKeys(items: PlaybookScenePreference[]): DraftScene[] {
-  return items.map((item) => ({ ...item, _key: crypto.randomUUID() }))
+  return items.map((item) => ({ ...item, _key: uuid() }))
 }
 
 function move<T>(items: T[], from: number, to: number): T[] {
@@ -123,7 +124,7 @@ export default function SceneTagBar({ scenes, active, defaultScenes, groups, cal
       setMessage('标签已存在，已自动去重'); return
     }
     const parsedMonth = Number(newMonth)
-    setDraft([...draft, { name, hidden: false, custom: true, month: parsedMonth, _key: crypto.randomUUID() }])
+    setDraft([...draft, { name, hidden: false, custom: true, month: parsedMonth, _key: uuid() }])
     setNewTag('')
     setMessage('')
   }

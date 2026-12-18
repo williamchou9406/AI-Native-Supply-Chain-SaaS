@@ -22,7 +22,8 @@ async function expectVisibleAvatar(page: Page) {
   const box = await avatar.boundingBox()
   const viewport = page.viewportSize()
   expect(box).not.toBeNull()
-  if (!box || !viewport) return
+  expect(viewport).not.toBeNull()
+  if (!box || !viewport) throw new Error('数字人或视口不可见，无法进行边界断言')
   expect(box.x).toBeGreaterThanOrEqual(0)
   expect(box.y).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1)

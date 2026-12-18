@@ -5,15 +5,17 @@ interface Bucket { count: number; resetAt: number }
 const buckets = new Map<string, Bucket>()
 
 function clientKey(req: Request) {
-  // 限流键必须使用不可伪造的传输层来源：socket 地址不经过 X-Forwarded-For 等请求头。
-  // 若部署在可信代理后，由代理清洗头信息后配置 TRUST_PROXY；否则一律按 socket 分桶，防止换头绕过。
-  const socketIp = req.socket.remoteAddress
-  if (socketIp) return `ip:${socketIp}`
+  // 开启 TRUST_PROXY 时使用 Express 按 trust proxy 设置解析的 req.ip（代理已清洗 XFF）；
+  // 否则使用不可伪造的 socket 地址，避免客户端直接伪造 X-Forwarded-For 绕过限流。
+  // 不要用 req.socket.remoteAddress：代理环境下所有用户会退化成同一个桶。
+  const ip = req.ip || req.socket.remoteAddress
+  if (ip) return `ip:${ip}`
   return 'ip:unknown'
 }
 
 export function rateLimit(prefix: string, max: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction) => {
+    // 已登录请求按「IP + 用户」双维度分桶；鉴权前的路由 req.user 为空，退化为 IP 维度。
     const bucketId = `${prefix}:${clientKey(req)}:${req.user?.id || 'anon'}`
     const now = Date.now()
     const current = buckets.get(bucketId)

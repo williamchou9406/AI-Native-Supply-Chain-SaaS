@@ -27,7 +27,8 @@ authRouter.post('/login', rateLimit('login', config.rateLimit.loginMax, 15 * 60_
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
 
   const user = await findUserByName(parsed.data.username)
-  if (!user || !bcrypt.compareSync(parsed.data.password, user.password)) {
+  // 异步比较，避免 bcrypt 同步计算阻塞 Node 事件循环（并发登录/爆破场景会拖垮全体请求）。
+  if (!user || !(await bcrypt.compare(parsed.data.password, user.password))) {
     fail(res, 401, '用户名或密码错误'); return
   }
 
@@ -83,7 +84,7 @@ authRouter.post('/register', rateLimit('register', config.rateLimit.registerMax,
     await db.execute(
       'INSERT INTO users(id,tenant_id,username,name,role,scope,password,created_at) VALUES(?,?,?,?,?,?,?,?)',
       [crypto.randomUUID(), tenantId, username, name, '店长', '待管理员分配 · 暂无可见数据范围',
-        bcrypt.hashSync(password, 10), new Date().toISOString()],
+        await bcrypt.hash(password, 10), new Date().toISOString()],
     )
   } catch (error) {
     if (/unique|constraint/i.test(error instanceof Error ? error.message : String(error))) {

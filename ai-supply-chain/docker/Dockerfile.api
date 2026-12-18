@@ -3,5 +3,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
+# 以非 root 用户运行，降低容器逃逸风险；tsx 为运行依赖需保留。
+RUN chown -R node:node /app
+USER node
 EXPOSE 3001
 CMD ["npx", "tsx", "apps/api/src/index.ts"]

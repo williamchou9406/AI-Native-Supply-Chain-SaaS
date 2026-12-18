@@ -409,20 +409,20 @@
 .verify-diff-json { flex: 1 1 180px; min-width: 0; font-size: 10.5px; color: var(--text3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .verify-diff-row .btn { height: 27px; padding: 0 9px; font-size: 10.5px; }
 
-/* ---- 05 页面展示（Mac 风格） ---- */
-.mac-settings { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); overflow: hidden; }
-.mac-settings-titlebar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, var(--accent-soft), transparent 55%); }
-.mac-settings-titlebar b { font-size: 12.5px; }
-.mac-settings-titlebar small { font-size: 10.5px; color: var(--text3); margin-left: auto; text-align: right; }
+/* ---- 05 页面展示（对齐全局 ui-card 卡片风格，仅统一视觉、不改布局） ---- */
+.mac-settings { border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--surface); box-shadow: 0 2px 12px rgba(31, 27, 51, .04); overflow: hidden; }
+.mac-settings-titlebar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: transparent; }
+.mac-settings-titlebar b { font-size: 14px; font-weight: 750; letter-spacing: -.01em; color: var(--text); }
+.mac-settings-titlebar small { font-size: 11.5px; color: var(--text3); margin-left: auto; text-align: right; }
 .mac-settings-body { display: grid; grid-template-columns: 190px minmax(0, 1fr); min-height: 212px; }
 .mac-settings-sidebar { padding: 8px 6px; border-right: 1px solid var(--line); background: var(--surface-solid); display: grid; gap: 2px; align-content: start; }
 .mac-side-item { display: flex; align-items: center; gap: 8px; border: 0; border-radius: 9px; background: transparent; color: var(--text2); padding: 8px 10px; font-family: inherit; font-size: 12px; font-weight: 650; text-align: left; cursor: pointer; }
 .mac-side-item:hover { background: var(--chip); color: var(--text); }
-.mac-side-item.active { background: var(--accent); color: #fff; }
-.mac-side-icon { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: rgba(255,255,255,.22); font-size: 10px; font-weight: 800; flex: none; }
+.mac-side-item.active { background: var(--accent-soft); color: var(--accent); }
+.mac-side-icon { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); font-size: 10px; font-weight: 800; flex: none; }
 .mac-side-item:not(.active) .mac-side-icon { background: var(--chip); color: var(--text2); }
 .mac-settings-detail { padding: 14px 18px 16px; min-width: 0; }
-.mac-detail-head h3 { margin: 0 0 12px; font-size: 15px; font-weight: 760; }
+.mac-detail-head h3 { margin: 0 0 12px; font-size: 14px; font-weight: 750; letter-spacing: -.01em; color: var(--text); }
 .mac-option-grid { display: grid; gap: 10px; }
 .appearance-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .mac-appearance-option { border: 1px solid var(--line); border-radius: 12px; padding: 9px; background: var(--surface-solid); color: var(--text); font-family: inherit; text-align: left; display: grid; gap: 4px; cursor: pointer; transition: .18s var(--ease); }

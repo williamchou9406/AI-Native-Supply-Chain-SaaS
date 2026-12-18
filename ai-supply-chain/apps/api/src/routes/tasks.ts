@@ -55,7 +55,7 @@ tasksRouter.patch('/:id/advance', requireRole('仓库主管', '城市经理', '�
   const next = flow[index + 1]
 
   const receipts = JSON.parse(rows[0].receipt_refs as string) as string[]
-  if (next === 'executing') receipts.push(`SO-${String(Date.now()).slice(-4)}`)
+  if (next === 'executing') receipts.push(`SO-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`)
   const updated = await db.query(`UPDATE tasks SET status=?,receipt_refs=?,updated_at=?
     WHERE id=? AND tenant_id=? AND status=? RETURNING status`,
   [next, JSON.stringify(receipts), new Date().toISOString(), req.params.id, req.user!.tenantId, current])

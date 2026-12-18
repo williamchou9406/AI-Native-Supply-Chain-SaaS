@@ -478,7 +478,7 @@ async function financeAnswer(ctx: AgentContext, res: AgentTurnResponse, question
   const period = /周/.test(question) ? 'week' : /月|季|年/.test(question) ? 'month' : 'day'
   const periodLabel = period === 'week' ? '本周' : period === 'month' ? '本月' : '当日'
   const scope = await resolveScope(ctx)
-  const summary = await getFinanceSummary(ctx.tenantId, period, scope.locationIds)
+  const summary = await getFinanceSummary(ctx.tenantId, period, scope.locationIds, scope.categories)
   res.toolCalls.push(tool('finance_report', `周期=${periodLabel}`, `金额 ${summary.current.amount}`))
   res.answer = `${periodLabel}口径销售额 ${summary.current.amount}，环比 ${(summary.mom * 100).toFixed(1)}%，同比 ${(summary.yoy * 100).toFixed(1)}%。`
 }
@@ -640,7 +640,7 @@ async function playbookPlanAnswer(ctx: AgentContext, res: AgentTurnResponse, com
   const goodsCategoryFilter = categoryScopeSql(scope)
   const [locationRows, userRows, goodsRows, shipmentRows, issueRows, allTaskRows] = await Promise.all([
     db.query<{ id: string; name: string; type: string }>(`SELECT id,name,type FROM locations WHERE tenant_id=?${locationFilter}`, [ctx.tenantId, ...params]),
-    db.query<{ id: string; role: string; name: string }>('SELECT id,role,name FROM users WHERE tenant_id=?', [ctx.tenantId]),
+    db.query<{ id: string; role: string; name: string; scope: string }>('SELECT id,role,name,scope FROM users WHERE tenant_id=?', [ctx.tenantId]),
     db.query<{ id: string; sku_name: string; location_name: string; quantity: number; available: number; locked: number; in_transit: number; unit: string }>(
       `SELECT sn.id,sk.name AS sku_name,l.name AS location_name,sn.quantity,sn.available,sn.locked,sn.in_transit,sk.unit
        FROM snapshots sn JOIN locations l ON l.id=sn.location_id JOIN skus sk ON sk.id=sn.sku_id
@@ -655,8 +655,13 @@ async function playbookPlanAnswer(ctx: AgentContext, res: AgentTurnResponse, com
   const issueIds = new Set(issueRows.map((row) => String(row.id)))
   const taskRows = allTaskRows.filter((row) => issueIds.has(String(row.issue_id)))
   const locationNames = locationRows.map((row) => row.name)
+  // 成员名册按数据范围收口：非全范围用户仅可见自己与权限场地相关的成员，避免越权读取全员编制。
+  const visibleLocationNames = new Set(locationRows.map((row) => row.name))
+  const scopedUserRows = scope.allLocations
+    ? userRows
+    : userRows.filter((row) => row.id === ctx.id || [...visibleLocationNames].some((name) => String(row.scope || '').includes(name)))
   const roleCounts = new Map<string, number>()
-  for (const row of userRows) roleCounts.set(row.role, (roleCounts.get(row.role) || 0) + 1)
+  for (const row of scopedUserRows) roleCounts.set(row.role, (roleCounts.get(row.role) || 0) + 1)
   const peopleDetail = [...roleCounts.entries()].slice(0, 3).map(([role, count]) => `${role} ${count} 人`).join('、') || '暂无成员'
   const goodsDetail = goodsRows.slice(0, 3).map((row) => `${row.sku_name} ${row.available}/${row.quantity}${row.unit}@${row.location_name}`).join('、') || '暂无库存快照'
   const shipmentDetail = shipmentRows.slice(0, 2).map((row) => `${row.from_loc}→${row.to_loc} ${row.sku} ${row.quantity}件 ${row.progress}%`).join('、') || '暂无在途运单'
@@ -667,7 +672,7 @@ async function playbookPlanAnswer(ctx: AgentContext, res: AgentTurnResponse, com
   res.toolCalls.push(tool('playbook_matrix', `${template.name}/${command.scene}`, '业态 × 节日 × 六类模板'))
 
   const snapshot = {
-    locations: locationRows.length, people: userRows.length, goods: goodsRows.length,
+    locations: locationRows.length, people: scopedUserRows.length, goods: goodsRows.length,
     shipments: shipmentRows.length, issues: issueRows.length, tasks: taskRows.length,
   }
   res.reasoning = [

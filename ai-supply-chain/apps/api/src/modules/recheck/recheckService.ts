@@ -209,10 +209,13 @@ export async function listRecheckDiffs(actor: AuthUser, status?: string, objectT
   const params: unknown[] = [actor.tenantId]
   if (status) { clauses.push('status=?'); params.push(status) }
   if (objectType) { clauses.push('object_type=?'); params.push(objectType) }
-  const rows = await db.query(`SELECT * FROM data_recheck_diffs WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT 300`, params)
+  // 先取回全部按时间倒序的候选，再按数据范围过滤，最后截断到 300；
+  // 若在 SQL 层先 LIMIT，范围外记录会挤掉可见记录导致漏数据。
+  const rows = await db.query(`SELECT * FROM data_recheck_diffs WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC, id DESC`, params)
   const [scope, lookup] = await Promise.all([resolveScope(actor), loadScopeLookup(actor.tenantId)])
   return rows
     .filter((r) => diffVisibleToScope(scope, r as unknown as DiffScopeRow, lookup))
+    .slice(0, 300)
     .map((r) => ({
       id: r.id, jobRunId: r.job_run_id, objectType: r.object_type, objectKey: r.object_key,
       diffType: r.diff_type, before: safeJson<unknown>(r.before_json, null), after: safeJson<unknown>(r.after_json, null),

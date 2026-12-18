@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { z } from 'zod'
 import { ok, fail } from '../http'
-import { authMiddleware, requireRole, permissionsFor, type AuthUser } from '../middleware/auth'
+import { authMiddleware, requireRole, permissionsFor, loadAuthContext, type AuthUser } from '../middleware/auth'
 import { resolveScope } from '../modules/auth/scopeService'
 import { db } from '../db'
 import { listJobRuns, triggerJob } from '../modules/scheduler/scheduler'
@@ -16,10 +16,15 @@ interface UserRow {
   id: string; username: string | null; name: string; role: string; scope: string; amount_permission: number
 }
 
-function toAuthUser(row: UserRow): AuthUser {
+async function toAuthUser(row: UserRow, tenantId: string): Promise<AuthUser> {
+  const ctx = await loadAuthContext(tenantId, String(row.role), String(row.id), Number(row.amount_permission) === 1)
   return {
-    id: String(row.id), tenantId: '', name: String(row.name), role: String(row.role), scope: String(row.scope),
-    amountPermission: ['城市经理', '供应链计划', '系统管理员'].includes(String(row.role)) || Number(row.amount_permission) === 1,
+    id: String(row.id), tenantId, name: String(row.name), role: String(row.role), scope: String(row.scope),
+    amountPermission: ctx.amountPermission,
+    permissionCodes: ctx.permissionCodes,
+    permissionsConfigured: ctx.permissionsConfigured,
+    fieldScope: ctx.fieldScope,
+    categoryScope: ctx.categoryScope,
   }
 }
 
@@ -29,7 +34,7 @@ adminRouter.get('/users', async (req, res) => {
     [req.user!.tenantId],
   )
   const users = await Promise.all(rows.map(async (row) => {
-    const authUser = { ...toAuthUser(row), tenantId: req.user!.tenantId }
+    const authUser = await toAuthUser(row, req.user!.tenantId)
     const scope = await resolveScope(authUser)
     return {
       id: row.id, username: row.username, name: row.name, role: row.role, scope: row.scope,

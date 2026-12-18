@@ -83,9 +83,16 @@ agentRouter.get('/plans/:id/stream', async (req, res: Response) => {
   progressEmitter.on(event, listener)
   replayProgress(req.params.id, listener)
   let closed = false
+  // 心跳：每 20 秒发送注释行，避免 Nginx 默认 60s proxy_read_timeout 断开闲置连接。
+  req.setTimeout(0)
+  const heartbeat = setInterval(() => {
+    if (!closed) res.write(': keep-alive\n\n')
+  }, 20_000)
+  heartbeat.unref?.()
   const cleanup = () => {
     if (closed) return
     closed = true
+    clearInterval(heartbeat)
     progressEmitter.off(event, listener)
   }
   // SSE 长连接以响应流关闭为准；req 的 close 在请求体读完即触发，会提前解绑导致丢事件。

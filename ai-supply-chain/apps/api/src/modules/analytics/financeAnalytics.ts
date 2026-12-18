@@ -16,7 +16,10 @@ function change(current: number, previous: number) {
   return Number(((current - previous) / previous).toFixed(3))
 }
 
-export async function getFinanceSummary(tenantId: string, period: 'day' | 'week' | 'month' = 'day', allowedLocationIds?: string[]): Promise<FinanceSummary> {
+export async function getFinanceSummary(
+  tenantId: string, period: 'day' | 'week' | 'month' = 'day',
+  allowedLocationIds?: string[], allowedCategories?: string[] | null,
+): Promise<FinanceSummary> {
   const days = period === 'day' ? 1 : period === 'week' ? 7 : 30
   const now = Date.now()
   const dayMs = 86400000
@@ -25,11 +28,16 @@ export async function getFinanceSummary(tenantId: string, period: 'day' | 'week'
   const lastYearFrom = now - 365 * dayMs - days * dayMs
   const lastYearTo = now - 365 * dayMs
   const scopeSql = allowedLocationIds
-    ? (allowedLocationIds.length ? ` AND location_id IN (${allowedLocationIds.map(() => '?').join(',')})` : ' AND 1=0')
+    ? (allowedLocationIds.length ? ` AND sf.location_id IN (${allowedLocationIds.map(() => '?').join(',')})` : ' AND 1=0')
     : ''
+  // 品类范围下推到 SQL：null 表示不限品类；空数组表示无品类可看（1=0）。
+  const categorySql = allowedCategories == null ? ''
+    : (allowedCategories.length ? ` AND sk.category IN (${allowedCategories.map(() => '?').join(',')})` : ' AND 1=0')
   const rows = await db.query(
-    `SELECT occurred_at,quantity,amount FROM sales_facts WHERE tenant_id=? AND occurred_at>=?${scopeSql}`,
-    [tenantId, new Date(lastYearFrom).toISOString(), ...(allowedLocationIds || [])],
+    `SELECT sf.occurred_at,sf.quantity,sf.amount FROM sales_facts sf
+     JOIN skus sk ON sk.id=sf.sku_id AND sk.tenant_id=sf.tenant_id
+     WHERE sf.tenant_id=? AND sf.occurred_at>=?${scopeSql}${categorySql}`,
+    [tenantId, new Date(lastYearFrom).toISOString(), ...(allowedLocationIds || []), ...(allowedCategories || [])],
   )
   const current = { quantity: 0, amount: 0 }
   const previous = { quantity: 0, amount: 0 }

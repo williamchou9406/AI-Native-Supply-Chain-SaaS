@@ -44,18 +44,25 @@ export default function PlanningPanel({ industry, scene, onProbabilityChange }: 
   const [savingParams, setSavingParams] = useState(false)
 
   useEffect(() => {
+    let active = true
     getPlanningContext({ phase })
-      .then(setContext)
-      .catch((e) => setError(e instanceof Error ? e.message : '加载失败'))
+      .then((data) => { if (active) setContext(data) })
+      .catch((e) => { if (active) setError(e instanceof Error ? e.message : '加载失败') })
+    return () => { active = false }
   }, [phase, reloadKey])
 
   useEffect(() => {
     if (!context) return
+    let active = true
     setLoading(true)
     getPlanningOverview(industry, { date: context.date, phase, time: context.time, scene: scene || undefined })
-      .then((data) => { setOverview(data); setError(''); onProbabilityChange?.(data.sceneProbability) })
-      .catch((e) => setError(e instanceof Error ? e.message : '加载失败'))
-      .finally(() => setLoading(false))
+      .then((data) => {
+        if (!active) return
+        setOverview(data); setError(''); onProbabilityChange?.(data.sceneProbability)
+      })
+      .catch((e) => { if (active) setError(e instanceof Error ? e.message : '加载失败') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [industry, phase, context, reloadKey, scene, onProbabilityChange])
 
   const sortedRisks = useMemo(

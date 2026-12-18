@@ -1,0 +1,16 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.*
+*.db
+*.db-*
+e2e/screenshots
+test-results
+playwright-report
+coverage
+npm-debug.log*
+.DS_Store
+**/._*
+README.md

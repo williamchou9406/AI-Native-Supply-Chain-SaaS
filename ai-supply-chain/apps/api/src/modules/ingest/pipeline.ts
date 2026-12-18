@@ -894,10 +894,16 @@ export async function listReceiptExceptions(user: AuthUser, status?: string) {
              LEFT JOIN skus s ON s.id=e.sku_id
              WHERE e.tenant_id=?`
   if (status) { sql += ' AND e.status=?'; params.push(status) }
+  // 位置范围下推到 SQL 后再截断，避免范围外记录挤占 200 条名额导致漏数据。
+  if (!scope.allLocations) {
+    sql += scope.locationIds.length
+      ? ` AND e.location_id IN (${scope.locationIds.map(() => '?').join(',')})`
+      : ' AND 1=0'
+    params.push(...scope.locationIds)
+  }
   sql += ' ORDER BY e.created_at DESC LIMIT 200'
   const rows = await db.query<ReceiptExceptionRow & { location_name?: string; sku_code?: string; sku_name?: string }>(sql, params)
   return rows
-    .filter((r) => withinScope(scope, r.location_id))
     .map((r) => ({
       id: r.id, receiptId: r.receipt_id, receiptNo: r.receipt_no, locationId: r.location_id,
       locationName: r.location_name || '', skuId: r.sku_id, skuCode: r.sku_code || '', skuName: r.sku_name || '',

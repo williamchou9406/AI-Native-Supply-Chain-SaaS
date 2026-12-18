@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { db } from '../db'
 import { ok } from '../http'
-import { authMiddleware } from '../middleware/auth'
+import { authMiddleware, requirePermission } from '../middleware/auth'
 import { resolveScope, withinCategoryScope } from '../modules/auth/scopeService'
 import { maskForScope } from '../modules/auth/fieldMasking'
 import { buildVenueLayout } from '../modules/venue/venueLayout'
@@ -49,7 +49,7 @@ export function normalizeShipmentItems(rawItems: string, fallback: { sku: string
   return [{ skuCode: '', skuName: fallback.sku || '商品', category: '', quantity: Number(fallback.quantity || 0), unit: '件', tempZone: '', temperature: fallback.temperature }]
 }
 
-catalogRouter.get('/', async (req, res) => {
+catalogRouter.get('/', requirePermission('goods.view'), async (req, res) => {
   const tenantId = req.user!.tenantId
   const scope = await resolveScope(req.user!)
   const allLocations = await db.query<LocationRow>(

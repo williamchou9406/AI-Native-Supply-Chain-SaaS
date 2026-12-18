@@ -44,8 +44,9 @@ const MIGRATIONS: string[] = [
   // 新批次 seed：只补缺失的导出/审批权限与 PRD 四类新角色，不恢复用户已删除项
   "DELETE FROM org_seed_state WHERE kind='points-extended'",
   "DELETE FROM org_seed_state WHERE kind='roles-prd'",
-  // 登录账号全局唯一：先清理历史重复（保留最早创建的），再建唯一索引，杜绝检查-再插入竞争。
-  "DELETE FROM users WHERE username IS NOT NULL AND id NOT IN (SELECT MIN(id) FROM users WHERE username IS NOT NULL GROUP BY username)",
+  // 登录账号全局唯一：先清理历史重复（按 created_at 保留最早创建的真实账号，而非字典序最小的 UUID），
+  // 再建唯一索引，杜绝检查-再插入竞争。
+  "DELETE FROM users WHERE username IS NOT NULL AND id NOT IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY username ORDER BY created_at ASC) AS rn FROM users WHERE username IS NOT NULL) WHERE rn=1)",
   'CREATE UNIQUE INDEX IF NOT EXISTS uq_users_username ON users(username)',
 
   // ---- P1-A 数据底座：F0 位置档案 ----
@@ -133,6 +134,10 @@ const MIGRATIONS: string[] = [
   // 品牌门户：自定义调色板与自定义页面风格
   "ALTER TABLE tenant_portals ADD COLUMN custom_palette TEXT NOT NULL DEFAULT '[]'",
   "ALTER TABLE tenant_portals ADD COLUMN custom_style TEXT NOT NULL DEFAULT '{}'",
+  // 高频查询索引：撤销令牌按过期时间清理、审计按租户+时间查询、任务按租户+状态查询。
+  'CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires ON revoked_tokens(expires_at)',
+  'CREATE INDEX IF NOT EXISTS idx_audit_records_tenant_time ON audit_records(tenant_id, occurred_at)',
+  'CREATE INDEX IF NOT EXISTS idx_tasks_tenant_status ON tasks(tenant_id, status)',
 ]
 
 function isAlreadyApplied(error: unknown) {

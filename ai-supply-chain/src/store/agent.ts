@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type {AgentMessage,AgentTaskCard, HumanState, InsightCard } from '../types'
 import type {AgentTurnResponse } from '../contracts'
 import { confirmAgentAction, getBriefing, sendAgentMessage, trackBehavior, type ConfirmOptions } from '../api/client'
+import { uuid } from '../lib/uuid'
 import { latencyBucket, latencyLabel, reminderText } from '../utils/behavior'
 import { deckLeadText, greetingText, localCardReply } from '../utils/personaCopy'
 import { useAvatarStore } from './avatar'
@@ -161,7 +162,7 @@ interface AgentState {
 
 function toMessage(res:AgentTurnResponse, from: 'me' | 'ai', text: string):AgentMessage {
   return {
-    id: crypto.randomUUID(), from, text,
+    id: uuid(), from, text,
     source: `${res.source} · 规则版本 ${res.ruleVersion}${res.synthetic ? ' · 演示数据' : ''}`,
     reasoning: res.reasoning, toolCalls: res.toolCalls, plans: res.plans, confirmation: res.pendingConfirmation,
     taskCards: res.taskCards,
@@ -208,7 +209,9 @@ export const useAgentStore = create<AgentState>((set, get) => ({
   thinking: false,
   drawerOpen: false,
   configOpen: false,
-  pendingConfirmation: loadPending(),
+  // 模块初始化时会话尚未恢复、拿不到 userId，不能在此加载待确认事项（否则会继承上一账号的数据）。
+  // 真正的加载延迟到 bootstrap 拿到 userId 后进行，确保账号隔离校验生效。
+  pendingConfirmation: null,
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setConfigOpen: (configOpen) => set({ configOpen }),
   closeDrawer: (reason) => {
@@ -232,7 +235,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     const next = { ...pending, reminders, lastReminderAt: Date.now() }
     savePending(next)
     set((state) => ({
-      messages: [...state.messages, { id: crypto.randomUUID(), from: 'ai' as const, text, source: '主动提醒' }],
+      messages: [...state.messages, { id: uuid(), from: 'ai' as const, text, source: '主动提醒' }],
       drawerOpen: pending.source === 'home' ? state.drawerOpen : true,
       humanState: pending.source === 'home' ? state.humanState : 'thinking' as const,
       pendingConfirmation: next,
@@ -265,8 +268,8 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       activeTask: undefined,
       messages: [
         ...state.messages,
-        { id: crypto.randomUUID(), from: 'me' as const, text: label || prompt, source: '卡片确认' },
-        { id: crypto.randomUUID(), from: 'ai' as const, text: localReply, source: '数字人 · 实时核对' },
+        { id: uuid(), from: 'me' as const, text: label || prompt, source: '卡片确认' },
+        { id: uuid(), from: 'ai' as const, text: localReply, source: '数字人 · 实时核对' },
       ],
     }))
   },
@@ -296,7 +299,12 @@ export const useAgentStore = create<AgentState>((set, get) => ({
       allLocations: !!account?.allLocations,
       amountPermission: !!account?.amountPermission,
     }
-    set({ humanState: 'thinking', authority, messages: history.length ? history : get().messages })
+    // 拿到 userId 后再加载待确认事项，确保 loadPending 的账号隔离校验生效。
+    set({
+      humanState: 'thinking', authority,
+      messages: history.length ? history : get().messages,
+      pendingConfirmation: loadPending(userId),
+    })
     getBriefing<BriefingResult>()
       .then((report) => {
         if (generation !== bootstrapGeneration) return
@@ -325,7 +333,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
             : [
               ...get().messages.map((m) => m.id === 'welcome' ? { ...m, text: greetingText(persona, agentName, userName, cards.length, urgent, profileHint) } : m),
               {
-                id: crypto.randomUUID(),
+                id: uuid(),
                 from: 'ai',
                 text: cards.length ? deckLeadText(persona, agentName, cards.length, urgent) : formatBriefing(userName, report),
                 source: '主动巡检 · 登录自动汇报',
@@ -461,7 +469,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
     lastInteractionSource = effectiveSource
     const viaDigitalHuman = effectiveSource === 'digital_human'
     set((state) => ({
-      messages: [...state.messages, { id: crypto.randomUUID(), from: 'me', text: label || text }],
+      messages: [...state.messages, { id: uuid(), from: 'me', text: label || text }],
       thinking: true,
       humanState: viaDigitalHuman ? 'thinking' : state.humanState,
       drawerOpen: proactive ? true : state.drawerOpen,
@@ -479,7 +487,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           activeTask: viaDigitalHuman && state.activeTask ? { ...state.activeTask, status: 'error' } : state.activeTask,
         }))
         get().applyResponse({
-          sessionId: get().sessionId || crypto.randomUUID(), answer: '智能助理服务暂不可用，请稍后重试。',
+          sessionId: get().sessionId || uuid(), answer: '智能助理服务暂不可用，请稍后重试。',
           toolCalls: [], plans: [], uiActions: [], humanState: 'error', source: '本地降级',
           ruleVersion: 'v2.3', assumptions: [], synthetic: true,
         })
@@ -535,7 +543,7 @@ export const useAgentStore = create<AgentState>((set, get) => ({
           pendingConfirmation: pending || state.pendingConfirmation,
           messages: [
             ...state.messages,
-            { id: crypto.randomUUID(), from: 'ai', text: '授权失败，请重试或检查当前权限。' },
+            { id: uuid(), from: 'ai', text: '授权失败，请重试或检查当前权限。' },
           ],
         }))
         if (pending) savePending(pending)

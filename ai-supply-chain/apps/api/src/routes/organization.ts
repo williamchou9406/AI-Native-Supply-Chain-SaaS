@@ -188,7 +188,8 @@ const grantSchema = z.object({
   autoRevoke: z.boolean().default(true),
 })
 
-organizationRouter.post('/permissions/scenario', requireRole('系统管理员', '供应链计划'), async (req, res) => {
+// 场景授权会把权限码叠加到指定角色的所有用户，属于高权限操作，仅系统管理员可创建。
+organizationRouter.post('/permissions/scenario', requireRole('系统管理员'), async (req, res) => {
   const parsed = grantSchema.safeParse(req.body)
   if (!parsed.success) { fail(res, 400, parsed.error.issues[0].message); return }
   if (new Date(parsed.data.effectiveTo).getTime() < new Date(parsed.data.effectiveFrom).getTime()) {

@@ -1,6 +1,6 @@
 import { db } from '../../db'
 import type { AuthUser } from '../../middleware/auth'
-import { resolveScope, withinScope, type ScopeInfo } from '../auth/scopeService'
+import { resolveScope, type ScopeInfo } from '../auth/scopeService'
 import { listIssues } from '../domain/issueService'
 import { listSolutions } from '../domain/issueService'
 import { scoreSolutions } from '../agent/solutionScorer'
@@ -118,10 +118,18 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
     })
   }
 
-  const shipments = await db.query('SELECT * FROM shipments WHERE tenant_id=? AND progress<100 ORDER BY eta ASC LIMIT 10', [user.tenantId])
+  // 范围条件下推到 SQL 后再 LIMIT，避免范围外运单挤占名额导致可见运单被漏掉。
+  const shipScopeSql = scope.allLocations
+    ? ''
+    : (scope.locationNames.length
+      ? ` AND (to_loc IN (${scope.locationNames.map(() => '?').join(',')}) OR from_loc IN (${scope.locationNames.map(() => '?').join(',')}))`
+      : ' AND 1=0')
+  const shipments = await db.query(
+    `SELECT * FROM shipments WHERE tenant_id=? AND progress<100${shipScopeSql} ORDER BY eta ASC LIMIT 10`,
+    [user.tenantId, ...(scope.allLocations ? [] : [...scope.locationNames, ...scope.locationNames])],
+  )
   for (const row of shipments) {
     const locationId = scope.locationIds.find((id) => scope.locationNames[scope.locationIds.indexOf(id)] === String(row.to_loc))
-    if (!withinScope(scope, locationId) && !scope.allLocations) continue
     cards.push({
       id: `logistics:${String(row.id)}`,
       kind: 'logistics',
@@ -139,7 +147,7 @@ export async function buildInsights(user: AuthUser, limit = 10): Promise<Insight
   }
 
   if (user.amountPermission) {
-    const finance = await getFinanceSummary(user.tenantId, 'day', scope.locationIds)
+    const finance = await getFinanceSummary(user.tenantId, 'day', scope.locationIds, scope.categories)
     if (finance.current.amount > 0) {
       cards.push({
         id: 'finance:day',

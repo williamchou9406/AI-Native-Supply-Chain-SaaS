@@ -25,7 +25,7 @@ export async function advanceTask(user: AuthUser, taskId: string) {
     if (!updated.length) return
     if (next === 'executing') {
       const receipts = JSON.parse(rows[0].receipt_refs as string) as string[]
-      receipts.push(`SO-${String(Date.now()).slice(-4)}`)
+      receipts.push(`SO-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`)
       await tx.execute('UPDATE tasks SET receipt_refs=? WHERE id=? AND tenant_id=?', [JSON.stringify(receipts), taskId, user.tenantId])
     }
   })

@@ -29,7 +29,8 @@ for (const s of screens) {
     await expect(page.locator('.stage')).toBeVisible()
     await expect(page.locator('.topbar')).toBeVisible()
     await expect(page.locator('.page-loading, .page-state')).toHaveCount(0, { timeout: 30000 })
-    await page.screenshot({ path: `e2e/screenshots/${s.id}.png`, fullPage: true })
+    const shot = await page.screenshot({ path: `e2e/screenshots/${s.id}.png`, fullPage: true })
+    expect(shot.length).toBeGreaterThan(1000)
   })
 }
 
@@ -48,7 +49,8 @@ for (const s of extraScreens) {
     await expect(page.locator('.stage')).toBeVisible()
     await expect(page.locator('.topbar')).toBeVisible()
     await expect(page.locator('.page-loading, .page-state')).toHaveCount(0, { timeout: 30000 })
-    await page.screenshot({ path: `e2e/screenshots/${s.id}.png`, fullPage: true })
+    const shot = await page.screenshot({ path: `e2e/screenshots/${s.id}.png`, fullPage: true })
+    expect(shot.length).toBeGreaterThan(1000)
   })
 }
 

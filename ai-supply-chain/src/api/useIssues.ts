@@ -23,14 +23,15 @@ interface ApiIssue {
 interface ApiSolution { kind: string; title: string; description: string; eta: string }
 
 function normalizeIssue(r: ApiIssue, index: number): Issue {
-  const level: Issue['level'] = r.level === 'urgent' ? 'urgent' : 'mid'
+  // 保留后端返回的 low 级别，不再错误折叠为 mid，避免预警分级失真。
+  const level: Issue['level'] = r.level === 'urgent' ? 'urgent' : r.level === 'low' ? 'low' : 'mid'
   const metrics = Array.isArray(r.metrics) && r.metrics.length > 0
     ? r.metrics.filter((m) => Array.isArray(m) && m.length >= 2)
     : [['指标', '—']]
   return {
     id: index + 1,
     level,
-    badge: level === 'urgent' ? '紧急' : '关注',
+    badge: level === 'urgent' ? '紧急' : level === 'low' ? '提示' : '关注',
     title: r.title || '未命名预警',
     meta: `${r.locationId || '未知位置'} · ${r.skuId || '多 商品编码'}`,
     time: `${String(r.detectedAt || '').slice(11, 16)} 发现`,

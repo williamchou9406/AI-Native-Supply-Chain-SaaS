@@ -197,7 +197,7 @@ export function previewOrgExcel(file: File) {
 export function exportOrgData() { return api<Array<Record<string, string>>>('/api/org/export') }
 async function downloadTemplateBlob(path: string) {
   const token = localStorage.getItem('supply_token')
-  const base = import.meta.env.VITE_API_BASE || 'http://localhost:3001'
+  const base = import.meta.env.VITE_API_BASE || '/api'
   const res = await fetch(`${base}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
   if (!res.ok) throw new Error(`模板下载失败 (${res.status})`)
   return res.blob()

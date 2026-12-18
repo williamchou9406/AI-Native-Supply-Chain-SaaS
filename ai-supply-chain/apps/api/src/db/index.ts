@@ -19,11 +19,28 @@ export interface DbAdapter {
 class SqliteAdapter implements DbAdapter {
   readonly driver = 'sqlite' as const
   private db: InstanceType<typeof DatabaseSync>
-  private txQueue: Promise<unknown> = Promise.resolve()
+  /** 所有数据库操作共用一个串行队列：保证事务 BEGIN..COMMIT 之间不会插入其他请求的操作。 */
+  private opQueue: Promise<unknown> = Promise.resolve()
 
   constructor(file: string) {
     const realPath = file.replace(/^file:/, '')
     this.db = new DatabaseSync(realPath)
+    // 外键约束默认关闭，显式开启以维护引用完整性。
+    this.db.exec('PRAGMA foreign_keys = ON')
+  }
+
+  private enqueue<T>(task: () => Promise<T> | T): Promise<T> {
+    const run = this.opQueue.then(task, task)
+    this.opQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  /** 直接同步执行，不排队——仅在事务已持有队列锁时通过 tx 适配器调用。 */
+  private querySync<T>(sql: string, params: unknown[]): T[] {
+    return this.db.prepare(sql).all(...(params as (string | number | bigint | null)[])) as T[]
+  }
+  private executeSync(sql: string, params: unknown[]): void {
+    this.db.prepare(sql).run(...(params as (string | number | bigint | null)[]))
   }
 
   async init() {
@@ -32,18 +49,28 @@ class SqliteAdapter implements DbAdapter {
   }
 
   async query<T = Row>(sql: string, params: unknown[] = []): Promise<T[]> {
-    return this.db.prepare(sql).all(...(params as (string | number | bigint | null)[])) as T[]
+    return this.enqueue(() => this.querySync<T>(sql, params))
   }
 
   async execute(sql: string, params: unknown[] = []): Promise<void> {
-    this.db.prepare(sql).run(...(params as (string | number | bigint | null)[]))
+    return this.enqueue(() => this.executeSync(sql, params))
   }
 
   async transaction<T>(fn: (tx: DbAdapter) => Promise<T>): Promise<T> {
-    const run = this.txQueue.then(async () => {
+    return this.enqueue(async () => {
       this.db.exec('BEGIN IMMEDIATE')
+      // tx 直接同步执行（队列已被本事务占用），确保 fn 内所有语句都在本事务连接上、
+      // 且期间不会有其他请求的操作插入。
+      const tx: DbAdapter = {
+        driver: 'sqlite',
+        init: async () => undefined,
+        // 嵌套事务复用当前事务（SAVEPOINT 语义由调用方避免；这里直接透传以保持原子性）。
+        transaction: (nested) => nested(tx),
+        query: async <R = Row>(sql: string, params: unknown[] = []) => this.querySync<R>(sql, params),
+        execute: async (sql: string, params: unknown[] = []) => { this.executeSync(sql, params) },
+      }
       try {
-        const result = await fn(this)
+        const result = await fn(tx)
         this.db.exec('COMMIT')
         return result
       } catch (e) {
@@ -51,8 +78,6 @@ class SqliteAdapter implements DbAdapter {
         throw e
       }
     })
-    this.txQueue = run.catch(() => undefined)
-    return run
   }
 }
 
@@ -69,9 +94,33 @@ class PostgresAdapter implements DbAdapter {
     await runMigrations(this)
   }
 
+  /** 将 ? 占位符转换为 $n，跳过单引号/双引号字符串与 SQL 注释内的 ?，避免误替换字面量。 */
   private toPg(sql: string): string {
     let i = 1
-    return sql.replace(/\?/g, () => `$${i++}`)
+    let out = ''
+    let pos = 0
+    while (pos < sql.length) {
+      const ch = sql[pos]
+      if (ch === "'" || ch === '"') {
+        const quote = ch
+        const end = sql.indexOf(quote, pos + 1)
+        const stop = end === -1 ? sql.length : end + 1
+        out += sql.slice(pos, stop)
+        pos = stop
+        continue
+      }
+      if (ch === '-' && sql[pos + 1] === '-') {
+        const end = sql.indexOf('\n', pos)
+        const stop = end === -1 ? sql.length : end
+        out += sql.slice(pos, stop)
+        pos = stop
+        continue
+      }
+      if (ch === '?') { out += `$${i++}`; pos += 1; continue }
+      out += ch
+      pos += 1
+    }
+    return out
   }
 
   async query<T = Row>(sql: string, params: unknown[] = []): Promise<T[]> {

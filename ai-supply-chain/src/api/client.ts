@@ -1,6 +1,8 @@
 import type { ApiEnvelope } from '../contracts'
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:3001'
+// 默认走同源 /api（由 nginx 反向代理到后端），避免构建期固化 localhost:3001 导致线上不可用；
+// 本机 Vite 开发由 .env 的 VITE_API_BASE=http://localhost:3001 覆盖。
+const API_BASE = import.meta.env.VITE_API_BASE || '/api'
 
 /** 安全访问 localStorage（隐私模式/受限环境下不崩溃） */
 function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {

@@ -8,9 +8,9 @@ const E2E_WEB = 'http://localhost:5174'
 export default defineConfig({
   testDir: './e2e',
   testIgnore: ['**/._*'],
-  fullyParallel: true,
-  // 2 workers: 避免 4 个页面同时冷启动 Vite/WebGL 造成内容页交互用例偶发超时。
-  workers: 2,
+  // 有状态写用例共享同一个 e2e.db，并行执行会互相污染。关闭完全并行并单 worker 串行，牺牲速度换稳定。
+  fullyParallel: false,
+  workers: 1,
   reporter: 'list',
   use: {
     baseURL: E2E_WEB,
@@ -18,7 +18,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `RATE_LIMIT_GLOBAL_MAX=10000 RATE_LIMIT_LOGIN_MAX=1000 RATE_LIMIT_REGISTER_MAX=1000 RATE_LIMIT_AGENT_MAX=1000 RATE_LIMIT_AI_MAX=1000 API_PORT=3101 CORS_ORIGIN=${E2E_WEB} DATABASE_URL=file:./e2e.db npm run api:e2e`,
+      command: `DB_DRIVER=sqlite RATE_LIMIT_GLOBAL_MAX=10000 RATE_LIMIT_LOGIN_MAX=1000 RATE_LIMIT_REGISTER_MAX=1000 RATE_LIMIT_AGENT_MAX=1000 RATE_LIMIT_AI_MAX=1000 API_PORT=3101 CORS_ORIGIN=${E2E_WEB} DATABASE_URL=file:./e2e.db npm run api:e2e`,
       url: `${E2E_API}/health`,
       reuseExistingServer: false,
       timeout: 30_000,

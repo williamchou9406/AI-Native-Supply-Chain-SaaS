@@ -12,7 +12,8 @@ services:
     environment:
       - NODE_ENV=production
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     restart: unless-stopped
 
   api:
@@ -24,10 +25,9 @@ services:
     environment:
       - NODE_ENV=production
       - DB_DRIVER=postgres
-      - DATABASE_URL=postgresql://app:app@db:5432/supply
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必须设置}@db:5432/${POSTGRES_DB:-supply}
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET 必须设置且至少 24 字符}
       - REGISTRATION_INVITE_CODE=${REGISTRATION_INVITE_CODE:?生产环境必须设置 REGISTRATION_INVITE_CODE}
-      - SEED_ON_START=${SEED_ON_START:-true}
       - SEED_ADMIN_PASSWORD=${SEED_ADMIN_PASSWORD:?必须设置 SEED_ADMIN_PASSWORD}
       - SEED_USER_PASSWORD=${SEED_USER_PASSWORD:?必须设置 SEED_USER_PASSWORD}
       - SEED_MANAGER_PASSWORD=${SEED_MANAGER_PASSWORD:?必须设置 SEED_MANAGER_PASSWORD}
@@ -37,18 +37,25 @@ services:
       - AI_MODE=${AI_MODE:-mock}
       - AI_ENDPOINT=${AI_ENDPOINT:-}
       - AI_API_KEY=${AI_API_KEY:-}
-      - CORS_ORIGIN=http://localhost:8080
+      - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:8080}
+      - SEED_ON_START=${SEED_ON_START:-false}
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
     restart: unless-stopped
 
   db:
     image: postgres:15-alpine
     environment:
-      - POSTGRES_USER=app
-      - POSTGRES_PASSWORD=app
-      - POSTGRES_DB=supply
+      - POSTGRES_USER=${POSTGRES_USER:-app}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必须设置}
+      - POSTGRES_DB=${POSTGRES_DB:-supply}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

@@ -134,7 +134,7 @@ export async function buildBriefing(user: AuthUser) {
   const scope = await resolveScope(user)
   const [issues, allTasks, finance, hfg, insights] = await Promise.all([
     listIssues(user.tenantId, 10, scope.locationIds), listTasks(user.tenantId, 20),
-    user.amountPermission ? getFinanceSummary(user.tenantId, 'day', scope.locationIds) : Promise.resolve(null),
+    user.amountPermission ? getFinanceSummary(user.tenantId, 'day', scope.locationIds, scope.categories) : Promise.resolve(null),
     humanFieldGoods(user.tenantId, scope.locationIds),
     buildInsights(user, 10),
   ])
@@ -169,7 +169,7 @@ export async function buildFullScan(user: AuthUser) {
   return {
     title: '1:30 全盘分析报告',
     hfg: await humanFieldGoods(user.tenantId, scope.locationIds),
-    finance: user.amountPermission ? await getFinanceSummary(user.tenantId, 'month', scope.locationIds) : null,
+    finance: user.amountPermission ? await getFinanceSummary(user.tenantId, 'month', scope.locationIds, scope.categories) : null,
     isolated: '需人工确认的写操作已隔离，不自动执行',
     synthetic: true,
   }

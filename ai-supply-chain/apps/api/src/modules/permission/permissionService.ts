@@ -2,7 +2,7 @@ import { db } from '../../db'
 import { audit } from '../audit/auditService'
 import type { AuthUser } from '../../middleware/auth'
 import {
-  DEFAULT_PERMISSION_POINTS, EXTENDED_PERMISSION_POINTS, FINANCE_PERMISSION_POINTS, ROLE_DEFAULT_GRANTS, DATA_SCOPE_RANK,
+  DEFAULT_PERMISSION_POINTS, EXTENDED_PERMISSION_POINTS, FINANCE_PERMISSION_POINTS, ROLE_DEFAULT_GRANTS, DATA_SCOPE_RANK, AMOUNT_PERMISSION_CODES,
   type PermissionPoint, type RolePermission, type ScenarioGrant, type EffectivePermission,
   type DataScope, type ScopeDimension,
 } from './permissionTypes'
@@ -230,7 +230,7 @@ export async function effectivePermissions(
   for (const row of roleRows) {
     if (DATA_SCOPE_RANK[row.data_scope as DataScope] > DATA_SCOPE_RANK[dataScope]) dataScope = row.data_scope as DataScope
   }
-  const amountPermission = ['metric.view', 'metric.manage', 'metric.export', 'metric.approve', 'finance.view', 'finance.manage', 'finance.export', 'finance.approve'].some((c) => codes.has(c))
+  const amountPermission = (AMOUNT_PERMISSION_CODES as readonly string[]).some((c) => codes.has(c))
   return { codes: [...codes], dataScope, locationIds: [], allLocations: dataScope === 'all', amountPermission }
 }
 

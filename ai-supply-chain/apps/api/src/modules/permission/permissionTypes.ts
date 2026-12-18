@@ -172,6 +172,9 @@ export const PRESET_ROLES = [
   '门店收货员', '仓库人员', '物流人员',
 ] as const
 
+/** 允许在自由文本 scope 中使用「全租户/全市」关键词获得全局数据范围的角色。集中定义避免各处漂移。 */
+export const FULL_SCOPE_ROLES = ['系统管理员', '供应链计划', '总部供应链/采购'] as const
+
 /** 六类业务对象（含财务指标）× 查看/管理/导出/审批 = 24 项功能权限。 */
 export const FUNCTION_MODULES = ['地区', '门店', '人员', '货品', '指标', '财务'] as const
 export const FUNCTIONAL_PERMISSION_CODES = [
@@ -205,6 +208,13 @@ export const ROLE_DEFAULT_GRANTS: Record<string, { codes: string[]; dataScope: D
   '仓库人员': { codes: ['store.view', 'store.manage', 'goods.view', 'goods.manage', 'goods.export', 'metric.view'], dataScope: 'store', scopeDimensions: ['warehouse', 'category'], fieldScope: [] },
   '物流人员': { codes: ['store.view', 'goods.view', 'goods.export', 'metric.view'], dataScope: 'store', scopeDimensions: ['warehouse', 'category'], fieldScope: [] },
 }
+
+/** 可推导出「金额权限」的权限码集合。集中定义，避免鉴权与权限展示两处口径漂移。
+ *  注意：metric.view（查看指标）不等同于财务金额权限，故不包含。 */
+export const AMOUNT_PERMISSION_CODES = [
+  'metric.manage', 'metric.export', 'metric.approve',
+  'finance.view', 'finance.manage', 'finance.export', 'finance.approve',
+] as const
 
 /** Agent 助理为所有账号标配，开通账号即自动配备，不纳入权限点配置。 */
 export const AGENT_BASELINE_NOTE = '智能助理为所有账号标配，开通账号即拥有，无需配置权限。'

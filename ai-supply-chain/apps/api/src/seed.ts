@@ -1,5 +1,6 @@
 import { db } from './db'
 import { config } from './config'
+import { pathToFileURL } from 'node:url'
 import { seedPlanningSimulation } from './modules/planning/simulationSeed'
 import { seedSandboxConnectors } from './modules/connectors/seedConnectors'
 
@@ -29,7 +30,10 @@ function resolveSeedPasswords(): string[] {
   return SEED_PASSWORD_KEYS.map((key) => process.env[key] || SEED_PASSWORD_DEFAULTS[key])
 }
 
-const SEED_PASSWORDS = resolveSeedPasswords()
+/** 惰性求值：仅在真正创建种子账号时才解析密码，避免生产用已有库启动时被强制要求配置 SEED_* 而崩溃。 */
+function getSeedPasswords(): string[] {
+  return resolveSeedPasswords()
+}
 
 export async function seed() {
   await migrateLegacyScopes()
@@ -74,8 +78,8 @@ async function ensureAccounts(targetTenantId?: string) {
   const tenantRows = await db.query('SELECT id FROM tenants LIMIT 1')
   const tenantId = targetTenantId || (tenantRows[0].id as string)
   const accounts = [
-    ['admin', '系统管理员', '系统管理员', '全租户 · 连接器 / 映射 / 权限 / 审计', SEED_PASSWORDS[0]],
-    ['user', '普通用户', '店长', '杭州龙翔桥店 · 只读分析 + 本店调货申请', SEED_PASSWORDS[1]],
+    ['admin', '系统管理员', '系统管理员', '全租户 · 连接器 / 映射 / 权限 / 审计', getSeedPasswords()[0]],
+    ['user', '普通用户', '店长', '杭州龙翔桥店 · 只读分析 + 本店调货申请', getSeedPasswords()[1]],
   ]
   for (const [username, name, role, scope, pwd] of accounts) {
     const exists = await db.query('SELECT id FROM users WHERE username=?', [username])
@@ -92,10 +96,10 @@ async function seedFullDatabase() {
   await db.execute('INSERT INTO tenants(id,name,created_at) VALUES(?,?,?)', [tenantId, 'AI Native 供应链演示租户', new Date().toISOString()])
 
   const users = [
-    ['manager_li', '店长', '李伟', '杭州龙翔桥店 · 本店全量 + 相邻店库存摘要', SEED_PASSWORDS[2]],
-    ['city_zhang', '城市经理', '张敏', '杭州市 · 本城门店 + 前置仓 + 区域仓 · 跨店直批', SEED_PASSWORDS[3]],
-    ['planner_wang', '供应链计划', '王芳', '全市库存 + 在途 + 供应商可供', SEED_PASSWORDS[4]],
-    ['warehouse_chen', '仓库主管', '陈刚', '杭州仓甲 · 库位 / 批次 / 月台', SEED_PASSWORDS[5]],
+    ['manager_li', '店长', '李伟', '杭州龙翔桥店 · 本店全量 + 相邻店库存摘要', getSeedPasswords()[2]],
+    ['city_zhang', '城市经理', '张敏', '杭州市 · 本城门店 + 前置仓 + 区域仓 · 跨店直批', getSeedPasswords()[3]],
+    ['planner_wang', '供应链计划', '王芳', '全市库存 + 在途 + 供应商可供', getSeedPasswords()[4]],
+    ['warehouse_chen', '仓库主管', '陈刚', '杭州仓甲 · 库位 / 批次 / 月台', getSeedPasswords()[5]],
   ]
   const bcrypt = await import('bcryptjs')
   for (const [username, role, name, scope, pwd] of users) {
@@ -251,7 +255,9 @@ export async function seedFinanceFacts() {
   }
 }
 
-if (process.argv[1]?.includes('seed')) {
+// 仅当本文件作为 CLI 直接执行时才自动 init+seed；被 E2E/测试 import 时不产生副作用，
+// 避免「import 即执行 + 调用方再次执行」导致 seed 跑两遍。
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await db.init()
   await seed()
 }

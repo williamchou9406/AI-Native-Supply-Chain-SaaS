@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { ok, fail } from '../http'
-import { authMiddleware } from '../middleware/auth'
+import { authMiddleware, requirePermission } from '../middleware/auth'
 import { db } from '../db'
 import { buildBriefing, buildFullScan, saveReport } from '../modules/analytics/reportService'
 import { getFinanceSummary } from '../modules/analytics/financeAnalytics'
@@ -21,16 +21,18 @@ reportsRouter.get('/full-scan', async (req, res) => {
   ok(res, report)
 })
 
+// 财务接口沿用 amountPermission 作为金额闸门；该权限由角色默认授予或细粒度权限码推导，
+// 不再额外要求 finance.view（旧的默认权限码集合未分配该码，避免升级后管理员失去访问）。
 reportsRouter.get('/finance', async (req, res) => {
   if (!req.user!.amountPermission) { fail(res, 403, '当前角色无金额权限'); return }
   const period = (req.query.period as 'day' | 'week' | 'month') || 'day'
   if (!['day', 'week', 'month'].includes(period)) { fail(res, 400, 'period 参数无效'); return }
   const scope = await resolveScope(req.user!)
-  ok(res, await getFinanceSummary(req.user!.tenantId, period, scope.locationIds))
+  ok(res, await getFinanceSummary(req.user!.tenantId, period, scope.locationIds, scope.categories))
 })
 
 /** 临期批次列表：权限内（位置 + 品类范围）且到期日在窗口内的批次与可用库存。 */
-reportsRouter.get('/expiry', async (req, res) => {
+reportsRouter.get('/expiry', requirePermission('goods.view'), async (req, res) => {
   const scope = await resolveScope(req.user!)
   const days = Math.min(90, Math.max(1, Number(req.query.days || 7) || 7))
   const now = Date.now()
